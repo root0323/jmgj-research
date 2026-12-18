@@ -1,0 +1,45 @@
+name: Android sky viewer interaction test
+on:
+  push:
+    branches: [codex/release-android-0.9.8]
+    paths:
+      - '.github/workflows/ui-android-098.yml'
+      - 'android/tests/sky-ui098.cjs'
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            android/web
+            android/tests
+            frontend
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Use the existing signed release as the source of public star assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download v0.9.7 -R root0323/jmgj-research -p AstroSky-0.9.7-Android.apk
+          echo '90416b72bdf22833f5c097bb682786f0732a77180e526e76c18baed04d895016  AstroSky-0.9.7-Android.apk' | sha256sum -c -
+          unzip -q AstroSky-0.9.7-Android.apk 'assets/web/*'
+      - name: Test source in Chrome with a synthetic terrain worker and no account
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund --prefix frontend
+          node frontend/node_modules/vite/bin/vite.js build --config android/web/vite.config.mts
+          cp -r android/web/dist/. assets/web/
+          npm install --ignore-scripts --no-audit --no-fund --no-save --prefix "$RUNNER_TEMP/qa" playwright-core@1.55.0
+          export NODE_PATH="$RUNNER_TEMP/qa/node_modules"
+          export CHROME="$(command -v google-chrome)"
+          python3 -m http.server 8432 --bind 127.0.0.1 --directory assets/web > /dev/null 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          node android/tests/sky-ui098.cjs
