@@ -1,0 +1,40 @@
+name: Android 0.9.7 native build
+on:
+  push:
+    branches: [codex/release-android-0.9.7]
+    paths:
+      - 'android/app/**'
+      - '.github/workflows/android-097.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+      - name: Build and test the unsigned native module for offline assembly
+        working-directory: android
+        run: |
+          set -eu
+          test ! -e signing.properties
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease
+          cd app/build/outputs/apk/release
+          sha256sum app-release-unsigned.apk
+          unzip -tq app-release-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-097-unsigned-native
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 2
