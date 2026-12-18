@@ -569,7 +569,7 @@ function centerTargetOnce(
   centerTarget(engine, target, vector, 1.2, true);
 }
 
-export default function SkyViewer({ mobile = false, onEngineReady, onLocationChange, compassControl, compassFollowing = false, onManualViewChange, onAppUpdate, appVersion, onSightReference, liveRequest = 0 }: { onSightReference?: (reference: (Pick<ObjectInfo, "name" | "azimuthDegrees" | "altitudeDegrees"> & { time: number; realtime: boolean; daylight: boolean }) | null) => void; liveRequest?: number; mobile?: boolean; onEngineReady?: (engine: StellariumEngine) => void; onLocationChange?: (location: ObserverLocation) => void; compassControl?: ReactNode; compassFollowing?: boolean; onManualViewChange?: () => void; onAppUpdate?: () => void; appVersion?: string } = {}) {
+export default function SkyViewer({ mobile = false, onEngineReady, onLocationChange, compassControl, compassFollowing = false, compassLocation, onManualViewChange, onAppUpdate, appVersion, onSightReference, liveRequest = 0 }: { onSightReference?: (reference: (Pick<ObjectInfo, "name" | "azimuthDegrees" | "altitudeDegrees"> & { time: number; realtime: boolean; daylight: boolean }) | null) => void; liveRequest?: number; mobile?: boolean; onEngineReady?: (engine: StellariumEngine) => void; onLocationChange?: (location: ObserverLocation) => void; compassControl?: ReactNode; compassFollowing?: boolean; compassLocation?: ObserverLocation; onManualViewChange?: () => void; onAppUpdate?: () => void; appVersion?: string } = {}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<StellariumEngine | null>(null);
   const engineReadyCallbackRef = useRef(onEngineReady);
@@ -641,13 +641,26 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
   const [skyBrightnessDirection, setSkyBrightnessDirection] =
     useState<SkyBrightnessDirection | null>(null);
   const [deepSkyMode, setDeepSkyMode] = useState(false);
-  const [locationQuery, setLocationQuery] = useState(SEOUL.name);
-  const [observerLocation, setObserverLocationState] =
+  const [savedLocationName, setLocationQuery] = useState(SEOUL.name);
+  const [savedLocation, setObserverLocationState] =
     useState<ObserverLocation>({
       latitude: SEOUL.latitude,
       longitude: SEOUL.longitude,
     });
   const initialObserverRef = useRef({ latitude: SEOUL.latitude, longitude: SEOUL.longitude });
+  // A live fix belongs to this tracking session. Never overwrite the saved observing site.
+  const observerLocation = compassLocation ?? savedLocation;
+  const locationQuery = compassLocation ? "현재 위치" : savedLocationName;
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (engine && compassLocation) {
+      setObserverLocation(engine, compassLocation.latitude, compassLocation.longitude);
+      return () => {
+        const site = initialObserverRef.current;
+        setObserverLocation(engine, site.latitude, site.longitude);
+      };
+    }
+  }, [compassLocation]);
   const [locationStorageWarning, setLocationStorageWarning] = useState(false);
   useEffect(() => {
     try {
@@ -1331,7 +1344,10 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
 
       const engine = engineRef.current;
       const lastStarCatalogUpdate = lastStarCatalogUpdateRef.current ?? 0;
-      if (engine) { keepHorizonLevel(engine); limitSkyFieldOfView(engine); }
+      if (engine) {
+        if (!compassFollowingRef.current) keepHorizonLevel(engine);
+        limitSkyFieldOfView(engine);
+      }
       if (engine && now - lastStarCatalogUpdate >= 600) {
         lastStarCatalogUpdateRef.current = now;
         updateVisibleStarCatalog(engine, clickTargetsRef.current);
@@ -1535,6 +1551,7 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
       return false;
     }
 
+    releaseCompassForManualView();
     setObserverLocationState(location);
     const locationName = (name?.trim() || "선택한 위치").slice(0, 200);
     setLocationQuery(locationName);

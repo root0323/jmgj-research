@@ -4,7 +4,7 @@ declare global {
     AstroSkyAndroid?: { postMessage: (json: string) => void };
     AstroSkyPWA?: boolean;
     __astroskyResult?: (id: number, result: Record<string, unknown>) => void;
-    __astroskyDirection?: (azimuth: number, altitude: number, accuracy: number, generation: number) => void;
+    __astroskyDirection?: (azimuth: number, altitude: number, accuracy: number, generation: number, roll?: number, display?: number, sensorTime?: number) => void;
     __astroskyBack?: () => boolean;
   }
 }

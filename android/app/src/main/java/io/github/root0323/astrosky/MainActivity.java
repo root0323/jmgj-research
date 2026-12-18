@@ -27,7 +27,12 @@ public class MainActivity extends Activity implements SensorEventListener {
     private final ExecutorService network = Executors.newFixedThreadPool(3);
     private final ExecutorService downloads = Executors.newSingleThreadExecutor();
     private SensorManager sensors;
-    private Sensor rotation, accelerometer, magnetometer;
+    private Sensor rotation, gameRotation, accelerometer, magnetometer;
+    private final HeadingFusion heading = new HeadingFusion();
+    private boolean usingRotation, disturbed;
+    private long magneticTime, absoluteTime;
+    private double expectedField;
+    private int absoluteAccuracy;
     private float[] gravity, magnetic;
     private boolean following, paused;
     private double declination;
@@ -51,6 +56,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         sensors = (SensorManager) getSystemService(SENSOR_SERVICE);
         rotation = sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
         if (rotation == null) rotation = sensors.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR);
+        gameRotation = sensors.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
         accelerometer = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         magnetometer = sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
@@ -113,6 +119,9 @@ public class MainActivity extends Activity implements SensorEventListener {
                 JSONObject p = new JSONObject(message.getData()); int id = p.getInt("id");
                 switch (p.getString("action")) {
                     case "capabilities": result(id, new JSONObject(bridge.capabilities())); break;
+                    case "locationAllowed":
+                        result(id, new JSONObject().put("allowed", checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED));
+                        break;
                     case "credential":
                         settings.submit(() -> {
                             try {
@@ -168,7 +177,9 @@ public class MainActivity extends Activity implements SensorEventListener {
             } catch (Exception e) { try { result(id, new JSONObject().put("error", "지역 자료 다운로드·검증 실패. 저장 공간과 네트워크를 확인하세요.")); } catch (JSONException ignored) { } } });
         }
         public void follow(boolean enabled, double latitude, double longitude, long generation) {
-                declination = new GeomagneticField((float)latitude, (float)longitude, 0, System.currentTimeMillis()).getDeclination();
+                GeomagneticField field = new GeomagneticField((float)latitude, (float)longitude, 0, System.currentTimeMillis());
+                declination = field.getDeclination();
+                expectedField = field.getFieldStrength() / 1000.0;
                 directionGeneration = generation;
                 following = enabled;
                 updateSensors();
@@ -177,34 +188,76 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void updateSensors() {
         sensors.unregisterListener(this); gravity = null; magnetic = null; lastSensor = 0;
         gravityFilter.reset(); magneticFilter.reset();
+        heading.reset();
         sensorStarted = SystemClock.elapsedRealtimeNanos();
+        magneticTime = absoluteTime = 0;
+        disturbed = directionPending = false;
+        magneticAccuracy = absoluteAccuracy = SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM;
         if (!following || paused) return;
-        if (rotation != null) sensors.registerListener(this, rotation, 33_333);
-        else if (accelerometer != null && magnetometer != null) {
+        usingRotation = rotation != null && sensors.registerListener(this, rotation, SensorManager.SENSOR_DELAY_GAME);
+        if (usingRotation) {
+            if (gameRotation != null) sensors.registerListener(this, gameRotation, SensorManager.SENSOR_DELAY_GAME);
+        } else if (accelerometer != null) {
             sensors.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_GAME);
-            sensors.registerListener(this, magnetometer, SensorManager.SENSOR_DELAY_GAME);
         }
+        if (magnetometer != null) sensors.registerListener(this, magnetometer,
+                usingRotation ? SensorManager.SENSOR_DELAY_UI : SensorManager.SENSOR_DELAY_GAME);
     }
+
     @Override public void onSensorChanged(SensorEvent event) {
-        if (!following || paused || event.timestamp < sensorStarted) return;
-        boolean isRotation = event.sensor.getType() == Sensor.TYPE_ROTATION_VECTOR || event.sensor.getType() == Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR;
-        if (!isRotation) {
-            if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) gravity = gravityFilter.update(event.values, event.timestamp);
-            else if (event.sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD) magnetic = magneticFilter.update(event.values, event.timestamp);
+        long time = event.timestamp;
+        if (!following || paused || time < sensorStarted) return;
+        int type = event.sensor.getType();
+        if (type == Sensor.TYPE_MAGNETIC_FIELD) {
+            magneticTime = time;
+            magneticAccuracy = event.accuracy;
+            disturbed = HeadingFusion.disturbed(event.values[0], event.values[1], event.values[2], expectedField);
+            if (usingRotation) return; // Interference check only. Never double-apply the compass.
+            magnetic = magneticFilter.update(event.values, time);
         }
-        // Do not allocate/convert a rotation matrix for samples the WebView cannot use.
-        if (directionPending || event.timestamp - lastSensor < 33_000_000) return;
-        if (isRotation) SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values);
-        else {
+        double correction = 0;
+        if (usingRotation) {
+            if (event.sensor != rotation && event.sensor != gameRotation) return;
+            SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values);
+            if (event.sensor == gameRotation) {
+                heading.relative(rotationMatrix, time);
+                if (!heading.ready(time)) return;
+                correction = heading.correctionDegrees();
+            } else {
+                absoluteTime = time;
+                absoluteAccuracy = event.accuracy;
+                if (event.values.length > 4 && event.values[4] > Math.toRadians(12))
+                    absoluteAccuracy = Math.min(absoluteAccuracy, SensorManager.SENSOR_STATUS_ACCURACY_LOW);
+                heading.north(rotationMatrix, time, accuracy(time) >= SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM);
+                if (heading.ready(time)) return; // Draw from the smoother relative sensor when present.
+            }
+        } else {
+            if (type == Sensor.TYPE_ACCELEROMETER) gravity = gravityFilter.update(event.values, time);
             if (gravity == null || magnetic == null || !SensorManager.getRotationMatrix(rotationMatrix, null, gravity, magnetic)) return;
+            absoluteAccuracy = magneticAccuracy;
+            absoluteTime = time;
         }
-        lastSensor = event.timestamp;
-        double[] direction = SkyDirection.fromMatrix(rotationMatrix, declination);
-        int accuracy = rotation == null ? magneticAccuracy : event.accuracy;
-        if (isRotation && event.values.length > 4 && event.values[4] > Math.toRadians(15))
-            accuracy = Math.min(accuracy, SensorManager.SENSOR_STATUS_ACCURACY_LOW);
+        if (directionPending || time - lastSensor < 15_000_000L) return;
+        double[] direction = SkyDirection.fromMatrix(rotationMatrix, declination + correction);
+        int displayRotation = getWindowManager().getDefaultDisplay().getRotation();
+        double roll = SkyDirection.rollDegrees(rotationMatrix, displayRotation);
+        if (!Double.isFinite(direction[0]) || !Double.isFinite(direction[1]) || !Double.isFinite(roll)) return;
+        lastSensor = time;
+        long session = sensorStarted;
         directionPending = true;
-        web.evaluateJavascript("window.__astroskyDirection?.(" + direction[0] + "," + direction[1] + "," + accuracy + "," + directionGeneration + ")", ignored -> directionPending = false);
+        web.evaluateJavascript("window.__astroskyDirection?.(" + direction[0] + "," + direction[1] + "," + accuracy(time)
+                + "," + directionGeneration + "," + roll + "," + displayRotation + "," + (time / 1_000_000.0) + ")",
+                ignored -> { if (session == sensorStarted) directionPending = false; });
+    }
+
+    private int accuracy(long time) {
+        int level = absoluteAccuracy;
+        if (time - absoluteTime > 500_000_000L) level = SensorManager.SENSOR_STATUS_ACCURACY_LOW;
+        if (magneticTime != 0 && Math.abs(time - magneticTime) < 500_000_000L) {
+            level = Math.min(level, magneticAccuracy);
+            if (disturbed) level = Math.min(level, SensorManager.SENSOR_STATUS_ACCURACY_LOW);
+        }
+        return level;
     }
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) { if (sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD) magneticAccuracy = accuracy; }
     @Override protected void onPause() { super.onPause(); paused = true; updateSensors(); if (web != null) { web.onPause(); web.pauseTimers(); } }
