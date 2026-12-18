@@ -1,0 +1,74 @@
+name: Publish verified AstroSky Android 0.9.5
+on:
+  push:
+    branches: [codex/release-android-0.9.5]
+    paths: ['.github/workflows/publish-android-095.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency: astrosky-android-095-release
+jobs:
+  release:
+    if: github.repository == 'root0323/jmgj-research'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/transfer-095
+      - name: Fetch the tested native module and verified public release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/root0323/jmgj-research/releases/latest --jq .tag_name)" = v0.9.3
+          mkdir -p previous out
+          gh run download 50226451353 -R root0323/jmgj-research -n android-095-unsigned-native
+          gh release download v0.9.3 -R root0323/jmgj-research -D previous
+          cd previous
+          sha256sum --check <<'SUMS'
+          0848ed88aeb849340a15829b885f961cb5f6c694d689ec883ae06db14dddb2d7  AstroSky-0.9.3-Android.apk
+          ce37c55350388a3aac62d93a41442c951d106bb83da34466366c1fdd2dbf727a  AstroSky-0.9.3-PWA.zip
+          24fa22e126800000ed5d8e1a3cc8924c8ec52dde39baf7c25aae80d6fbfbf2c3  JMGJ-Research-0.9.3-Windows-x64-Setup.exe
+          3c4082bae406a33a8946e6934dd2d24a15197d1d300e4d34589cb907c1c048ec  JMGJ-Research-0.9.3-Windows-x64-Setup.exe.blockmap
+          ea02431ba23cac4f23da58304c2dc7bb1c67a5a88800ffb3792a22a2f287b018  latest.yml
+          SUMS
+          cp -- AstroSky-0.9.3-PWA.zip JMGJ-Research-0.9.3-Windows-x64-Setup.exe JMGJ-Research-0.9.3-Windows-x64-Setup.exe.blockmap latest.yml ../out/
+      - name: Verify complete binary, Android identity, upgrade certificate and signatures
+        run: |
+          set -euo pipefail
+          cp .github/transfer-095/android-095.delta .
+          python3 .github/transfer-095/verify.py
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          test -x "$tools/apksigner" || tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          for file in previous/*.apk out/*.apk; do
+            "$tools/apksigner" verify --verbose --print-certs "$file" > "$file.cert"
+            grep -Fx 'Signer #1 certificate SHA-256 digest: e5b8e6099682eb248b624e2baa28c2450e6ea8188409db784ecb9f596542c9d9' "$file.cert"
+          done
+          "$tools/aapt" dump badging out/AstroSky-0.9.5-Android.apk > app.txt
+          grep -F "package: name='io.github.root0323.astrosky' versionCode='905' versionName='0.9.5'" app.txt
+          "$tools/zipalign" -c 4 out/AstroSky-0.9.5-Android.apk
+      - name: Publish the tested tag only after verifying the draft assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: root0323/jmgj-research
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$REPO/releases/latest --jq .tag_name)" = v0.9.3
+          gh release create v0.9.5 --repo "$REPO" --draft --target a2feba52494b9446c0fd1d3e7b4f62094d2041c0 --title "AstroSky 0.9.5 · Android 방향 정렬과 하늘 밝기" --notes-file .github/transfer-095/notes.md out/*.apk out/*.zip out/*.exe out/*.blockmap out/latest.yml
+          gh api "repos/$REPO/releases?per_page=100" --jq '.[] | select(.tag_name == "v0.9.5" and .draft)' > draft.json
+          python3 - <<'PY'
+          import json,hashlib,pathlib
+          d=json.load(open('draft.json'))
+          assert d['draft'] and not d['prerelease'] and d['target_commitish']=='a2feba52494b9446c0fd1d3e7b4f62094d2041c0'
+          assert len(d['assets'])==5
+          for f in d['assets']:
+              p=pathlib.Path('out')/f['name']
+              assert f['state']=='uploaded' and f['size']==p.stat().st_size
+              assert f['digest']=='sha256:'+hashlib.sha256(p.read_bytes()).hexdigest()
+          PY
+          test "$(gh api repos/$REPO/releases/latest --jq .tag_name)" = v0.9.3
+          id=$(jq -r .id draft.json)
+          gh api --method PATCH "repos/$REPO/releases/$id" -F draft=false -f make_latest=true --jq .html_url
