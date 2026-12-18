@@ -5,6 +5,7 @@ import {
 } from "./deepSkyCatalog";
 import {
   calculateDifficultyDetails,
+  calculateTelescopeLimitMagnitude,
   type DifficultyObjectType,
 } from "./difficulty";
 import { findBrightStarSupplement } from "./skyCatalog";
@@ -13,7 +14,7 @@ import type { ObjectInfo, StellariumEngine, SweObj } from "./types";
 let deepSkySupplementIndex: DeepSkySupplementIndex = new Map();
 
 type ObjectInfoOptions = {
-  skyBrightness?: number;
+  skyBrightness?: number | null;
   telescopeApertureMm?: number;
   seeingArcsec?: number | null;
   seeingLabel?: string;
@@ -1031,7 +1032,8 @@ export function getObjectInfo(
     fallbackAngularSizeArcmin === null
       ? "star"
       : baseDifficultyObjectType;
-  const difficulty = calculateDifficultyDetails(
+  const sqm = options.skyBrightness;
+  const difficulty = sqm == null || !Number.isFinite(sqm) ? null : calculateDifficultyDetails(
     {
       type: difficultyObjectType,
       magnitude: apparentMagnitude,
@@ -1052,26 +1054,24 @@ export function getObjectInfo(
       daylight: options.daylight,
       daylightExempt: label.toLowerCase() === "sun" || objectType.toLowerCase() === "sun",
     },
-    options.skyBrightness ?? 21.3,
+    sqm,
     options.telescopeApertureMm ?? 100
   );
-  const difficultyText = `${difficulty.difficulty}단계`;
-  const skyBrightnessText = `${difficulty.skyBrightness.toFixed(2)} mag/arcsec\u00B2`;
-  const telescopeLimitText = `${difficulty.telescopeLimitMagnitude.toFixed(2)} mag`;
-  const difficultyDisplayText = `${difficulty.difficulty}\uB2E8\uACC4`;
+  const difficultyText = difficulty ? difficulty.difficulty + "단계" : "정보 없음";
+  const skyBrightnessText = difficulty ? difficulty.skyBrightness.toFixed(2) + " mag/arcsec²" : "정보 없음";
+  const telescopeLimitText = calculateTelescopeLimitMagnitude(options.telescopeApertureMm ?? 100).toFixed(2) + " mag";
   const seeingText = options.seeingLabel ?? (
     options.seeingArcsec !== null &&
     options.seeingArcsec !== undefined &&
     Number.isFinite(options.seeingArcsec)
       ? `${options.seeingArcsec.toFixed(2)}"`
       : "\uC815\uBCF4 \uC5C6\uC74C");
-  const calculationFields: Array<[string, string]> = [
-    ["\uAD00\uCE21 \uB09C\uC774\uB3C4", difficultyDisplayText],
-    ["\uB09C\uC774\uB3C4 \uC124\uBA85", difficulty.description],
-    ["\uC0AC\uC6A9\uB41C \uD558\uB298 \uBC1D\uAE30", skyBrightnessText],
-    ["\uB9DD\uC6D0\uACBD \uD55C\uACC4 \uB4F1\uAE09", telescopeLimitText],
-    ["\uC2DC\uC0C1", seeingText],
-  ];
+  const calculationFields: Array<[string, string]> = [];
+  if (difficulty) {
+    calculationFields.push(["관측 난이도", difficultyText], ["난이도 설명", difficulty.description]);
+  }
+  calculationFields.push(["사용된 하늘 밝기", skyBrightnessText],
+    ["망원경 한계 등급", telescopeLimitText], ["시상", seeingText]);
 
   return {
     name: label,
@@ -1105,7 +1105,7 @@ export function getObjectInfo(
       hubbleType: hubbleTypeText,
       positionAngle: positionAngleText,
       difficultyText,
-      difficultyDescription: difficulty.description,
+      difficultyDescription: difficulty?.description ?? "정보 없음",
       skyBrightnessText,
       telescopeLimitText,
     }),

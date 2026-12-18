@@ -51,8 +51,8 @@ import { SkyViewerControls } from "./SkyViewerControls";
 import { PersonalWeatherPanel } from "./PersonalWeatherPanel";
 import { usePersonalWeather } from "./usePersonalWeather";
 import { readObserver, saveObserver } from "@/lib/personal-settings";
-import { evaluateWeather, weatherAt } from "@/lib/weather-evaluation";
-import { localSqmPreview } from "@/lib/local-sqm-preview";
+import { weatherAt } from "@/lib/weather-evaluation";
+import { readDirectionalSky, type SkyReading } from "@/lib/directional-sky";
 import { getLunarContext } from "./coordinates";
 import { useAutomaticSeeing } from "./useAutomaticSeeing";
 import { useAutomaticTerrain } from "./useAutomaticTerrain";
@@ -81,7 +81,6 @@ import {
   parseDateTimeLocalValue,
   toDateTimeLocalValue,
 } from "./timeUtils";
-import { getFallbackSkyBrightness } from "./difficulty";
 import type { SkyBrightnessDirection } from "./difficulty";
 import type {
   EngineStatus,
@@ -422,7 +421,7 @@ function getSafeObjectInfo(
   target: SweObj,
   label: string,
   vector: number[] | undefined,
-  skyBrightness: number,
+  skyBrightness: number | null,
   telescopeApertureMm: number,
   seeingArcsec?: number | null,
   daylight?: boolean,
@@ -472,7 +471,7 @@ function CalculationInfoPanel({
   const skyBrightnessLabel = "\uC0AC\uC6A9\uB41C \uD558\uB298 \uBC1D\uAE30";
   const visibleFields = fields.filter(([label]) =>
     [
-      skyBrightnessLabel, "자료", "계산 시각", "계산 방향", "간이 참고값",
+      skyBrightnessLabel, "자료", "계산 시각", "계산 방향",
       "\uB9DD\uC6D0\uACBD \uD55C\uACC4 \uB4F1\uAE09",
       "\uC2DC\uC0C1",
     ].includes(label)
@@ -606,7 +605,6 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
   const lastTickRef = useRef<number | null>(null);
   const lastTimeDisplayUpdateRef = useRef<number | null>(null);
   const lastStarCatalogUpdateRef = useRef<number | null>(null);
-  const skyBrightnessRequestKeyRef = useRef("");
   const isSkyViewerMountedRef = useRef(false);
   const dragStateRef = useRef({
     x: 0,
@@ -634,11 +632,6 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
   const fieldOfView = useFieldOfView(engineRef, selectedTargetRef, status === "ready", telescopeSettings.focalLengthMm, equipment.camera, equipment.eyepiece);
   const cameraFieldLabel = fieldOfView.field ? `${(fieldOfView.field.width * 180 / Math.PI).toFixed(2)}° × ${(fieldOfView.field.height * 180 / Math.PI).toFixed(2)}°${fieldOfView.field.pixelScale ? ` · ${fieldOfView.field.pixelScale.toFixed(2)}″/px` : ""}` : "";
   const eyepieceFieldLabel = fieldOfView.eyepieceField ? `약 ${(fieldOfView.eyepieceField.diameter * 180 / Math.PI).toFixed(2)}° · ${fieldOfView.eyepieceField.magnification.toFixed(1)}배` : "";
-  const [skyBrightness, setSkyBrightness] = useState(() =>
-    getFallbackSkyBrightness(SEOUL.latitude, SEOUL.longitude)
-  );
-  const [seeingArcsec, setSeeingArcsec] = useState<number | null>(null);
-  const [isSkyBrightnessLoading, setIsSkyBrightnessLoading] = useState(false);
   const [skyBrightnessDirection, setSkyBrightnessDirection] =
     useState<SkyBrightnessDirection | null>(null);
   const [deepSkyMode, setDeepSkyMode] = useState(false);
@@ -687,7 +680,6 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
   const weather = usePersonalWeather(observerLocation);
   const terrain = useAutomaticTerrain(observerLocation);
   const weatherSnapshot = weather.snapshot;
-  const [weatherModelSource, setWeatherModelSource] = useState("간이 추정 · 기상 자료 조회 전");
   const applySelectedInfo = useCallback((info: ObjectInfo | null) => {
     setSelectedInfo(info);
     setSkyBrightnessDirection((current) => {
@@ -725,6 +717,26 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     [timePickerMonth]
   );
   const skyBrightnessTimeKey = useMemo(() => brightnessMinute(timeDraft), [timeDraft]);
+  // Invalidate a result synchronously when the direction, site, time or saved weather changes.
+  const skyRequest = useMemo(() => ({
+    site: { latitude: observerLocation.latitude, longitude: observerLocation.longitude },
+    time: new Date(skyBrightnessTimeKey), direction: skyBrightnessDirection,
+    terrainKey: terrain.readyKey, weather: weatherSnapshot, engineReady: status === "ready",
+  }), [observerLocation.latitude, observerLocation.longitude, skyBrightnessTimeKey,
+    skyBrightnessDirection, terrain.readyKey, weatherSnapshot, status]);
+  const [reading, setReading] = useState<(SkyReading & { request: typeof skyRequest }) | null>(null);
+  const activeSky = reading?.request === skyRequest ? reading : null;
+  const skyBrightness = activeSky?.sqm ?? null;
+  const seeingArcsec = useMemo(() => skyRequest.weather
+    ? weatherAt(skyRequest.weather, skyRequest.time).seeingArcsec : null, [skyRequest]);
+  const hasDirection = skyRequest.direction?.altitude != null && skyRequest.direction.azimuth != null;
+  const aboveHorizon = hasDirection && (skyRequest.direction?.altitude ?? 0) > 0;
+  const isSkyBrightnessLoading = aboveHorizon && !activeSky && terrain.state !== "error";
+  const weatherModelSource = !hasDirection ? "천체를 선택하면 방향별로 계산합니다"
+    : !aboveHorizon ? "지평선 아래"
+    : terrain.state === "error" ? "지형·야간광 준비 실패 · 관측 환경 자료에서 다시 시도"
+    : !terrain.readyKey ? "지형·야간광 준비 중"
+    : activeSky?.source ?? "방향별 밝기 계산 중";
   useEffect(() => {
     if (!onSightReference) return;
     const engine = engineRef.current;
@@ -1265,74 +1277,28 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
   }, [updateSelectedInfo]);
 
   useEffect(() => {
-    let disposed = false;
-    const datetime = new Date(skyBrightnessTimeKey);
+    const { site, time, direction, terrainKey, weather, engineReady } = skyRequest;
+    if (!direction || !engineReady || !aboveHorizon || !terrainKey) return;
     const controller = new AbortController();
-    const locationKey = `${observerLocation.latitude.toFixed(
-      6
-    )},${observerLocation.longitude.toFixed(6)}`;
-    const directionKey = skyBrightnessDirection
-      ? `${skyBrightnessDirection.altitude?.toFixed(3) ?? ""},${
-          skyBrightnessDirection.azimuth?.toFixed(3) ?? ""
-        }`
-      : "none";
-    const requestKey = `${locationKey}|${skyBrightnessTimeKey}|${directionKey}`;
-    skyBrightnessRequestKeyRef.current = requestKey;
-    if (!weatherSnapshot) {
-      setSkyBrightness(getFallbackSkyBrightness(observerLocation.latitude, observerLocation.longitude));
-      setSeeingArcsec(null);
-      setWeatherModelSource("간이 추정 · 기상 자료 조회 전");
-      setIsSkyBrightnessLoading(false);
-      return;
-    }
-    // Give an immediate local estimate while the worker builds the full scattering field.
-    const conditions = mobile && skyBrightnessDirection ? weatherAt(weatherSnapshot, datetime) : null;
-    const preview = conditions && skyBrightnessDirection ? localSqmPreview(
-      weatherSnapshot.location.latitude, weatherSnapshot.location.longitude,
-      skyBrightnessDirection.altitude ?? NaN, skyBrightnessDirection.azimuth ?? NaN,
-      datetime.getTime(), conditions.cloudCover, conditions.aod
-    ) : null;
-    if (preview !== null) {
-      setSkyBrightness(preview);
-      setSeeingArcsec(conditions?.seeingArcsec ?? null);
-      setWeatherModelSource("SQM-L 지역 추정 · 정밀 계산 중");
-    }
-    setIsSkyBrightnessLoading(preview === null);
-
-    // Collapse rapid changes during accelerated simulation before entering the WASM worker.
-    const timer = window.setTimeout(() => {
-      const astronomy = engineRef.current ? getLunarContext(engineRef.current, datetime, weatherSnapshot.location) : null;
-      void evaluateWeather(weatherSnapshot, datetime, skyBrightnessDirection, controller.signal, astronomy)
-        .then((details) => {
-          if (!disposed && skyBrightnessRequestKeyRef.current === requestKey) {
-            setSkyBrightness(details.sqm);
-            setSeeingArcsec(details.seeingArcsec);
-            setWeatherModelSource(details.source);
-          }
-        })
-        .finally(() => {
-          if (
-            !disposed && isSkyViewerMountedRef.current &&
-            skyBrightnessRequestKeyRef.current === requestKey
-          ) {
-            setIsSkyBrightnessLoading(false);
-          }
-        });
+    const { signal } = controller;
+    const timer = window.setTimeout(async () => {
+      const moon = engineRef.current ? getLunarContext(engineRef.current, time, site) : null;
+      const first = await readDirectionalSky(site, time, direction, weather, moon, signal);
+      if (signal.aborted) return;
+      // Give every site the physical result before any optional regional refinement.
+      if (!first.canRefine || !mobile) {
+        setReading({ ...first, request: skyRequest });
+        return;
+      }
+      setReading({ ...first, source: first.source + " · 지역 보정 중", request: skyRequest });
+      const precise = await readDirectionalSky(site, time, direction, weather, moon, signal, true);
+      if (!signal.aborted) setReading({ ...(precise.sqm == null ? first : precise), request: skyRequest });
     }, 180);
     return () => {
-      disposed = true;
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [
-    observerLocation.latitude,
-    observerLocation.longitude,
-    skyBrightnessDirection,
-    skyBrightnessTimeKey,
-    mobile,
-    weatherSnapshot,
-    terrain.readyKey,
-  ]);
+  }, [skyRequest, aboveHorizon, mobile]);
 
   const applyObservationTime = useCallback((value: string | Date) => {
     const engine = engineRef.current;
@@ -1705,28 +1671,23 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
         fields={selectedInfo ? [
           ...selectedInfo.calculationFields.map(([label, value]): [string,string] => {
             if (label !== "사용된 하늘 밝기") return [label,value];
-            if (isSkyBrightnessLoading) return [label,"계산 중"];
-            if (!weatherSnapshot) return [label,"기상 자료 없음"];
-            if (weatherModelSource.startsWith("간이")) return [label,"방향별 계산 불가"];
-            return [label,skyBrightness.toFixed(2) + " mag/arcsec²"];
+            return [label, skyBrightness !== null ? skyBrightness.toFixed(2) + " mag/arcsec²" :
+              isSkyBrightnessLoading ? "계산 중" : "계산값 없음"];
           }),
-          ["자료", isSkyBrightnessLoading ? "갱신 중" : weatherModelSource.startsWith("간이") ? "간이값 · 방향 미반영" : weatherModelSource.startsWith("SQM-L") ? weatherModelSource : "Black Marble · DEM"],
+          ["자료", weatherModelSource],
           ["계산 시각", formatDisplayDateTime(skyBrightnessTimeKey).slice(0,-3)],
-          ...(!isSkyBrightnessLoading && weatherModelSource.startsWith("간이")
-            ? [["간이 참고값", "약 " + skyBrightness.toFixed(1) + " mag/arcsec²"] as [string, string]] : []),
-          ["계산 방향", isSkyBrightnessLoading ? "갱신 중" : !weatherSnapshot || weatherModelSource.startsWith("간이") || !skyBrightnessDirection ? "해당 없음" :
-            "방위 " + skyBrightnessDirection.azimuth + "° · 고도 " + skyBrightnessDirection.altitude + "°"],
+          ["계산 방향", !hasDirection ? "해당 없음" :
+            "방위 " + skyBrightnessDirection?.azimuth + "° · 고도 " + skyBrightnessDirection?.altitude + "°"],
         ] : []}
         isSkyBrightnessLoading={isSkyBrightnessLoading}
       />}
       {!fieldOfView.preview && <ObjectInfoPanel info={isObjectInfoOpen && selectedInfo ? {
-        ...selectedInfo, calculationFields: selectedInfo.calculationFields.map(([key, val]): [string,string] => {
-          if (key === '관측 난이도' && isSkyBrightnessLoading) return [key, '계산 중'];
-          if (key === '관측 난이도' && weatherModelSource.startsWith("간이")) return [key, val + " · 간이"];
-          if (key === '사용된 하늘 밝기' && (isSkyBrightnessLoading || weatherModelSource.startsWith("간이")))
-            return [key, isSkyBrightnessLoading ? "계산 중" : "방향별 계산 불가"];
-          return [key,val];
-        })
+        ...selectedInfo,
+        calculationFields: skyBrightness === null
+          ? selectedInfo.calculationFields.filter(([key]) => !["관측 난이도","난이도 설명","사용된 하늘 밝기"].includes(key))
+          : selectedInfo.calculationFields,
+        physicalFields: selectedInfo.physicalFields.filter(([key]) =>
+          !["관측 난이도","난이도 설명","사용된 하늘 밝기"].includes(key)),
       } : null} onClose={() => setIsObjectInfoOpen(false)} />}
     </main>
   );
