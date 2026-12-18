@@ -1,0 +1,72 @@
+name: Android 0.9.8 native build
+on:
+  push:
+    branches: [codex/release-android-0.9.8]
+    paths:
+      - 'android/app/**'
+      - '.github/workflows/android-098.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+      - name: Build and test the unsigned native module for offline assembly
+        working-directory: android
+        run: |
+          set -eu
+          test ! -e signing.properties
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease
+          cd app/build/outputs/apk/release
+          sha256sum app-release-unsigned.apk
+          unzip -tq app-release-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-098-unsigned-native
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Verify the two public unsigned builds and report changes by entry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 50238873711 -R root0323/jmgj-research -n android-097-unsigned-native -D old
+          mkdir new
+          cp android/app/build/outputs/apk/release/app-release-unsigned.apk new/
+          echo "36f393f3285958d38f3c1478d0ff8e8ad963ecad7cdf985759daaf893e7acd94  old/app-release-unsigned.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import zipfile,hashlib,json,struct
+          from pathlib import Path
+          builds = [Path(v+'/app-release-unsigned.apk') for v in ['old','new']]
+          a,b = [zipfile.ZipFile(p) for p in builds]
+          assert a.namelist() == b.namelist()
+          raw=builds[1].read_bytes()
+          for entry in b.infolist():
+              name=entry.filename
+              first,second = a.read(name), b.read(name)
+              if first==second:
+                  continue
+              assert name in ('AndroidManifest.xml','classes.dex')
+              off=entry.header_offset
+              start=off+30+sum(struct.unpack_from('<HH',raw,off+26))
+              print('BUILD_RECORD',json.dumps([name,len(first),len(second),off,entry.compress_size,hashlib.sha256(second).hexdigest(),hashlib.sha256(raw[start:start+entry.compress_size]).hexdigest()]))
+              if len(first)==len(second):
+                  changes = [(i,x,y) for i,(x,y) in enumerate(zip(first,second)) if x!=y]
+                  print('VERSION_CHANGES',json.dumps(changes[:120]))
+          print('LAYOUT',json.dumps([[e.header_offset,e.compress_size] for e in b.infolist()]+[[b.start_dir,len(raw)]]))
+          PY
