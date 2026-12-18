@@ -74,7 +74,10 @@ export async function evaluateWeather(snapshot: WeatherSnapshot, time: Date, dir
       if (typeof data.sqm === "number" && Number.isFinite(data.sqm)) return {
         sqm: data.sqm,
         seeingArcsec: values.seeingArcsec,
-        source: data.source === "black-marble-dem" ? "Black Marble·DEM 연구 모델 · 저장 자료 사용" : "간이 추정 · 저장 기상 자료 사용",
+        source: data.source === "sqm-l-directional"
+          ? (data.environment?.assumedCloudBase ? "SQM-L 방향 보정 · 구름 높이 2 km 가정" : "SQM-L 방향 보정 · 위성광과 지형 반영")
+          : data.source === "sqm-l-local" ? "SQM-L 지역 추정 · 지형 미반영"
+          : data.source === "black-marble-dem" ? "Black Marble·DEM 연구 모델 · 저장 자료 사용" : "간이 추정 · 저장 기상 자료 사용",
       };
     }
   } catch { /* This route never fetches paid weather; local estimates remain available. */ }

@@ -1696,7 +1696,7 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
             if (weatherModelSource.startsWith("간이")) return [label,"방향별 계산 불가"];
             return [label,skyBrightness.toFixed(2) + " mag/arcsec²"];
           }),
-          ["자료", isSkyBrightnessLoading ? "갱신 중" : weatherModelSource.startsWith("간이") ? "간이값 · 방향 미반영" : "Black Marble · DEM"],
+          ["자료", isSkyBrightnessLoading ? "갱신 중" : weatherModelSource.startsWith("간이") ? "간이값 · 방향 미반영" : weatherModelSource.startsWith("SQM-L") ? weatherModelSource : "Black Marble · DEM"],
           ["계산 시각", formatDisplayDateTime(skyBrightnessTimeKey).slice(0,-3)],
           ...(!isSkyBrightnessLoading && weatherModelSource.startsWith("간이")
             ? [["간이 참고값", "약 " + skyBrightness.toFixed(1) + " mag/arcsec²"] as [string, string]] : []),

@@ -327,6 +327,16 @@ def fetch_black_marble_dem_sqm(
     moon_angles = (moon_zenith if moon_zenith is not None else 90.0, moon_azimuth if moon_azimuth is not None else 0.0)
     observer_angles = get_observer_angles(altitude, azimuth)
 
+    if feature_environment and feature_environment.get("directional"):
+        from app.services.sky_brightness_model.core.directional import predict
+        sqm = predict(feature_environment, (latitude, longitude), observer_angles,
+                      moon_angles, cached["pixels"], cached["dem"])
+        if not math.isfinite(sqm):
+            return None
+        return {"sqm": sqm, "source": "sqm-l-directional", "blackMarblePixelCount": cached["pixelCount"],
+                "blackMarbleMonth": region["month"] if region else None,
+                "blackMarbleYear": region.get("year") if region else None}
+
     try:
         radiance = run_pipeline(
             observer_coordinates=(latitude, longitude),
@@ -713,10 +723,28 @@ def evaluate_cached_weather(payload: CachedWeatherRequest):
         if astronomy:
             environment.update(moonZenith=90 - astronomy.altitude, moonAzimuth=astronomy.azimuth,
                                moonPhaseAngle=astronomy.phaseAngle)
-        if not missing:
+        from app.services.sky_brightness_model.core import directional
+        sun = directional.applicable(latitude, longitude, payload.altitude, payload.azimuth,
+                                     target_time, aod, cloud_fraction)
+        if sun is not None and moon_valid:
+            base_km, assumed = directional.cloud_height(cached_block(responses.get("p4", {})), target)
+            environment.update(cloudBaseKm=base_km, assumedCloudBase=assumed)
+            if assumed and "convectivecloudbase_pressure" not in missing:
+                missing.append("convectivecloudbase_pressure")
+            local_env = dict(environment, directional=(sun, base_km, assumed))
+            try:
+                model = fetch_black_marble_dem_sqm(latitude, longitude, local_env, payload.altitude, payload.azimuth)
+            except (ValueError, ArithmeticError, RuntimeError, MemoryError, OSError):
+                model = None
+            if model is None:
+                # The frozen local branch needs no terrain or cloud-base estimate.
+                beam, _ = directional.sunlight(sun, 90-payload.altitude, payload.azimuth)
+                sqm = directional.estimate(payload.altitude, payload.azimuth, beam)
+                source = "sqm-l-local"
+        elif not missing:
             model = fetch_black_marble_dem_sqm(latitude, longitude, environment, payload.altitude, payload.azimuth)
-            if model:
-                sqm, source = model["sqm"], model["source"]
+        if model:
+            sqm, source = model["sqm"], model["source"]
     return {
         "sqm": round(sqm, 3), "source": source, "seeingArcsec": seeing,
         "environment": environment, "missing": missing,
