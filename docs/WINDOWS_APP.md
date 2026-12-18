@@ -1,5 +1,9 @@
 # Windows 앱 미리보기
 
+## 2026-12-18 · Android 0.9.6 배포 시 Windows 업데이트 유지
+
+[0.9.6](https://github.com/root0323/jmgj-research/releases/tag/v0.9.6)은 Android 전용 변경이다. [배포 작업](https://github.com/root0323/jmgj-research/actions/runs/50232330861)에서 0.9.5 릴리스에 있던 Windows 0.9.3 설치 파일과 blockmap, latest.yml 및 PWA ZIP의 SHA-256을 확인한 후 같은 파일을 첨부했다. 공개한 뒤에도 네 파일의 크기와 SHA-256이 일치했다. Windows 앱의 버전과 업데이트 캐시, 설치 경로는 그대로 유지했다.
+
 ## 0.9.3 · 별자리 이름의 반대편 투영 오류 수정
 
 궁수자리의 Nunki를 중심에 놓으면 `Sagittarius`와 함께 반대편 쌍둥이자리의 `Gemini`가 보이고, 다른 이름도 겹쳐 나타나는 0.9.2 화면을 재현했다. 번들 별자리 자료의 이름·좌표 연결은 정상이지만 엔진의 GeoJSON Point 제목이 카메라 뒤쪽에서도 투영되는 문제였다. 별자리 연결선은 기존 엔진으로 유지하고, 이름은 같은 88개 별자리의 좌표를 관측·화면 좌표로 변환해 앞쪽 반구와 화면 안에서만 표시한다. 지평을 켜면 고도 0도 아래의 이름도 숨긴다. 같은 이름 레이어를 중복 출력하지 않도록 기존 Point 제목은 엔진 입력에서 제외한다.
