@@ -1,5 +1,15 @@
 # AstroSky Android
 
+## 0.9.5 · Android 별 정렬과 하늘 밝기 계산 시각
+
+2026-12-18에 [정식 릴리스](https://github.com/root0323/jmgj-research/releases/tag/v0.9.5)를 최신 버전으로 공개했다. 기준 소스는 0.9.3이며, 태그는 커밋 `a2feba52494b9446c0fd1d3e7b4f62094d2041c0`이다. 기존 앱 설정에서 **업데이트 확인 → 다운로드 → 업데이트 설치**를 누른 뒤 Android 설치를 확인한다. 시험판과는 설치 경로가 다르다.
+
+- 선택한 별을 기준으로 방위와 고도를 이번 추적에서만 보정한다. 신호·시각·측정 자세가 불안정하면 정렬을 보류한다. 장소와 현재 시각을 먼저 확인하고 나침반을 켠다.
+- 기상 계산 시각은 분 단위, 천체 방향은 1° 단위다. 계산 기준에 자료와 간이값을 구분해 표시한다. 하늘 밝기 물리 코드는 기존 0.9.3 버전으로 유지했다.
+- [Android APK](https://github.com/root0323/jmgj-research/releases/download/v0.9.5/AstroSky-0.9.5-Android.apk) 75,653,048 bytes, SHA-256 `c76d8b82f92b489448a0b7ee1f86e61aee978e905a9d2f7a19c06c892879310d`, versionCode 905, 앱 ID `io.github.root0323.astrosky`. 이전 인증서와 동일하며 v2·v3 서명을 확인했다.
+- [네이티브 빌드와 테스트](https://github.com/root0323/jmgj-research/actions/runs/50226451353) 및 [배포 검증](https://github.com/root0323/jmgj-research/actions/runs/50227373793)을 통과했다. 최신 공개 응답의 이름·크기·SHA-256·URL을 실제 0.9.3 UpdatePolicy로 확인했다. 기존 사용자 데이터 이전과 센서 정확도는 실기기 현장 검증이 남아 있다.
+- 기존 Windows 설치 파일과 blockmap, latest.yml, PWA ZIP의 해시를 0.9.3과 일치시켰다. 해당 플랫폼 버전과 공개 웹 서비스는 유지했다.
+
 ## 0.9.3 · 별자리 이름 표시 수정
 
 공통 하늘 화면에서 반대쪽 별자리 이름이 앞쪽 하늘에 겹쳐 보이는 오류를 수정했다. 궁수자리에는 Sagittarius, 쌍둥이자리에는 Gemini가 각각 올바른 위치에 표시되며 지평을 꺼도 반대쪽 이름은 표시하지 않는다. 이름과 선의 토글은 기존 별자리선을 공유한다. 계산·회귀 검증은 [Windows 기록](WINDOWS_APP.md)의 0.9.3 항목과 같다. versionCode 903, versionName 0.9.3이며 기존 앱 ID·서명·센서·저장·업데이트 경로를 유지한다.
