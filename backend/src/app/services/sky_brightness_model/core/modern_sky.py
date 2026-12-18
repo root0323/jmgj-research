@@ -174,7 +174,7 @@ class SkyScene:
     beam_norms: list
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=2)
 def build_scene(settings,cloudy,pixels):
     """Cache a whole angular/spatial field, shared by all observed directions.
 
@@ -228,6 +228,8 @@ def build_scene(settings,cloudy,pixels):
                              external_first_source=beam_source,ground_albedo=settings.ground_albedo,
                              tolerance=settings.tolerance,max_orders=settings.max_orders,
                              channel_transitions={2:((0,3),)})
+    # Only the converged field and diagnostics are sampled by Android.
+    solution.unscattered = solution.first_order = None
     return SkyScene(settings,cloudy,(x,y,z),(xc,yc,zc),directions,weights,kernels,solution,norms)
 
 

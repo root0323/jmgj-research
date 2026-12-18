@@ -51,7 +51,8 @@ import { SkyViewerControls } from "./SkyViewerControls";
 import { PersonalWeatherPanel } from "./PersonalWeatherPanel";
 import { usePersonalWeather } from "./usePersonalWeather";
 import { readObserver, saveObserver } from "@/lib/personal-settings";
-import { evaluateWeather } from "@/lib/weather-evaluation";
+import { evaluateWeather, weatherAt } from "@/lib/weather-evaluation";
+import { localSqmPreview } from "@/lib/local-sqm-preview";
 import { getLunarContext } from "./coordinates";
 import { useAutomaticSeeing } from "./useAutomaticSeeing";
 import { useAutomaticTerrain } from "./useAutomaticTerrain";
@@ -1284,7 +1285,19 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
       setIsSkyBrightnessLoading(false);
       return;
     }
-    setIsSkyBrightnessLoading(true);
+    // Give an immediate local estimate while the worker builds the full scattering field.
+    const conditions = mobile && skyBrightnessDirection ? weatherAt(weatherSnapshot, datetime) : null;
+    const preview = conditions && skyBrightnessDirection ? localSqmPreview(
+      weatherSnapshot.location.latitude, weatherSnapshot.location.longitude,
+      skyBrightnessDirection.altitude ?? NaN, skyBrightnessDirection.azimuth ?? NaN,
+      datetime.getTime(), conditions.cloudCover, conditions.aod
+    ) : null;
+    if (preview !== null) {
+      setSkyBrightness(preview);
+      setSeeingArcsec(conditions?.seeingArcsec ?? null);
+      setWeatherModelSource("SQM-L 지역 추정 · 정밀 계산 중");
+    }
+    setIsSkyBrightnessLoading(preview === null);
 
     // Collapse rapid changes during accelerated simulation before entering the WASM worker.
     const timer = window.setTimeout(() => {
@@ -1316,6 +1329,7 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     observerLocation.longitude,
     skyBrightnessDirection,
     skyBrightnessTimeKey,
+    mobile,
     weatherSnapshot,
     terrain.readyKey,
   ]);

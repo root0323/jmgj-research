@@ -45,9 +45,15 @@ export function terrainState(location: unknown, retry = 0): State {
     .catch(e => states.set(key, { enabled: true, state: 'error', message: e.message }));
   return state;
 }
-export async function evaluateModel(payload: unknown, signal?: AbortSignal) {
-  if (signal?.aborted) throw signal.reason;
-  const value = await call('evaluate', payload);
-  if (signal?.aborted) throw signal.reason;
-  return value;
+// Keep only one active calculation. Superseded directions never enter the worker queue.
+let evaluationTail = Promise.resolve();
+export function evaluateModel(payload: unknown, signal?: AbortSignal) {
+  const result = evaluationTail.then(async () => {
+    if (signal?.aborted) throw signal.reason;
+    const value = await call('evaluate', payload);
+    if (signal?.aborted) throw signal.reason;
+    return value;
+  });
+  evaluationTail = result.then(() => undefined, () => undefined);
+  return result;
 }
