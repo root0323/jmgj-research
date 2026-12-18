@@ -44,3 +44,7 @@ html, body, #root, .mobile-app { width: 100%; height: 100%; margin: 0; backgroun
   .mobile-app [aria-label="관측 하늘 조작 패널"] { max-height: calc(var(--mobile-height, 100dvh) - 90px); width: min(360px, calc(var(--mobile-width, 100vw) - 100px)); }
   .mobile-app [aria-label="선택한 천체 정보"] { max-height: calc(var(--mobile-height, 100dvh) - 160px); overflow-y: auto; bottom: 82px; left: auto; width: min(320px, 45vw); }
 }
+
+.compass-alignment .sight-action { width:100%; background:#205e81; border-color:#5797b9; margin:0 0 8px; }
+.compass-alignment > button { width:100%; margin-bottom:6px; }
+.compass-alignment small[role=status] { color:#ffd795; }

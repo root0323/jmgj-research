@@ -39,3 +39,9 @@ export function getCalendarDays(monthDate: Date) {
     return date;
   });
 }
+
+/** Cached weather accepts minute-resolution targets. Never truncate to the hour. */
+export function brightnessMinute(value: string) {
+  const date = parseDateTimeLocalValue(value);
+  return new Date(Math.floor(date.getTime() / 60000) * 60000).toISOString();
+}

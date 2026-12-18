@@ -6,8 +6,9 @@ import { trySetValue } from '@/components/SkyViewer/engineControls';
 import '@/styles/globals.css';
 import { installApi } from './api';
 import { native, type Capabilities } from './native';
-import { alignedAzimuth, CompassFilter, directionVector, NORTH_OFFSET_KEY, normalizeAzimuth, readNorthOffset } from './compass';
+import { CompassFilter, directionVector, NORTH_OFFSET_KEY, normalizeAzimuth, readNorthOffset } from './compass';
 import './mobile.css';
+import { SightWindow, correctDirection, signedAngle, type Correction, type Reference } from './sight';
 import { UpdateWindow } from './UpdateWindow';
 
 function MobileApp({ capabilities }: { capabilities: Capabilities }) {
@@ -25,14 +26,23 @@ function MobileApp({ capabilities }: { capabilities: Capabilities }) {
   const [accuracy, setAccuracy] = useState(3);
   const [northOffset, setNorthOffset] = useState<number | null>(() => readNorthOffset(localStorage));
   const offset = useRef(northOffset);
+  const sight = useRef(new SightWindow());
+  const [reference, setReference] = useState<Reference|null>(null);
+  const [liveRequest, setLiveRequest] = useState(0);
+  const star = useRef<Correction|null>(null);
+  const [starCorrection, setStarCorrection] = useState<Correction|null>(null);
+  const invalidateSight = useCallback(() => {
+    sight.current.reset(); star.current = null; setStarCorrection(null);
+  }, []);
   const stopFollowing = useCallback(() => {
     generation.current += 1;
+    invalidateSight(); setMessage('');
     rawDirection.current = null;
     filter.current.reset();
     setSensorReady(false);
     setFollowing(false);
     setAlignmentOpen(false);
-  }, []);
+  }, [invalidateSight]);
   const toggleFollowing = useCallback(async () => {
     if (!capabilities.compass) { setMessage('이 기기에는 나침반 센서가 없습니다. 화면을 손으로 움직여 주세요.'); return; }
     if (following) { stopFollowing(); return; }
@@ -48,6 +58,7 @@ function MobileApp({ capabilities }: { capabilities: Capabilities }) {
     setFollowing(true);
   }, [capabilities.compass, capabilities.pwa, following, stopFollowing]);
   function setAlignment(value: number | null) {
+    invalidateSight();
     offset.current = value;
     setNorthOffset(value);
     filter.current.reset();
@@ -58,27 +69,38 @@ function MobileApp({ capabilities }: { capabilities: Capabilities }) {
     } catch { setMessage('정렬은 적용했지만 저장하지 못했어요. 다음 실행에서 다시 정렬해 주세요.'); }
     const raw = rawDirection.current;
     if (engine && raw && performance.now() - raw.time < 2000) {
-      const next = filter.current.update(alignedAzimuth(raw.azimuth, value), raw.altitude, performance.now());
+      const d = correctDirection(raw.azimuth, raw.altitude, value, null);
+      const next = filter.current.update(d.azimuth, d.altitude, performance.now());
       if (next) engine.lookAt?.(next, 0);
     }
     setAlignmentOpen(false);
   }
   function alignNorth() {
-    const raw = rawDirection.current;
-    if (!following || !raw || performance.now() - raw.time > 2000) {
-      setMessage('새 방향값을 기다리는 중이에요. 기기를 조금 움직인 뒤 다시 눌러 주세요.'); return;
-    }
-    if (Math.abs(raw.altitude) > 85) { setMessage('천정 바로 위에서는 북쪽을 정렬하기 어려워요. 북극성 방향으로 기기를 기울여 주세요.'); return; }
-    setAlignment(normalizeAzimuth(raw.azimuth));
+    try { setAlignment(normalizeAzimuth(sight.current.sight(performance.now()).azimuth)); }
+    catch (error) { setMessage((error as Error).message); }
+  }
+  function alignStar() {
+    if (!reference || !following) return;
+    try {
+      const correction = sight.current.sight(performance.now(), reference);
+      star.current = correction;
+      setStarCorrection(correction);
+      filter.current.reset();
+      engine?.lookAt?.(directionVector(reference.azimuthDegrees, reference.altitudeDegrees)!, 0);
+      setMessage(''); setAlignmentOpen(false);
+    } catch (error) { setMessage((error as Error).message); }
   }
   const onLocation = useCallback((next: typeof location) => setLocation(next), []);
   useEffect(() => {
     const stream = ++generation.current;
+    invalidateSight();
+    setSensorReady(false);
     const directionFilter = filter.current;
     let frame = 0;
     let accuracyValue: number | null = null;
     let pendingDirection: [number, number, number] | null = null;
     let pendingOffset = offset.current;
+    let pendingStar = star.current;
     window.__astroskyDirection = (azimuth, altitude, sensorAccuracy, sensorGeneration) => {
       if (!following || !engine || stream !== generation.current || sensorGeneration !== stream || document.hidden) return;
       if (!directionVector(azimuth, altitude)) return;
@@ -86,22 +108,24 @@ function MobileApp({ capabilities }: { capabilities: Capabilities }) {
       rawDirection.current = { azimuth, altitude, time: performance.now() };
       if (first) setSensorReady(true);
       if (accuracyValue !== sensorAccuracy) { accuracyValue = sensorAccuracy; setAccuracy(sensorAccuracy); }
-      const next = directionFilter.update(alignedAzimuth(azimuth, offset.current), altitude, rawDirection.current.time);
+      sight.current.push({...rawDirection.current, accuracy:sensorAccuracy});
+      const d = correctDirection(azimuth, altitude, offset.current, star.current);
+      const next = directionFilter.update(d.azimuth, d.altitude, rawDirection.current.time);
       if (!next) return;
       pendingDirection = next;
-      pendingOffset = offset.current;
+      pendingOffset = offset.current; pendingStar = star.current;
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
         const direction = pendingDirection;
         pendingDirection = null;
-        if (!direction || pendingOffset !== offset.current || stream !== generation.current || document.hidden) return;
+        if (!direction || pendingStar !== star.current || pendingOffset !== offset.current || stream !== generation.current || document.hidden) return;
         engine.lookAt?.(direction, 0);
       });
     };
     if (following && engine) trySetValue(engine, ['lock'], null);
     native('follow', { enabled: following, generation: stream, ...location }).catch(() => setMessage('방향 센서 연결을 확인해 주세요.'));
-    const reset = () => { rawDirection.current = null; pendingDirection = null; directionFilter.reset(); setSensorReady(false); };
+    const reset = () => { invalidateSight(); rawDirection.current = null; pendingDirection = null; directionFilter.reset(); setSensorReady(false); };
     document.addEventListener('visibilitychange', reset);
     const staleCheck = window.setInterval(() => {
       if (rawDirection.current && performance.now() - rawDirection.current.time > 2000) reset();
@@ -115,7 +139,7 @@ function MobileApp({ capabilities }: { capabilities: Capabilities }) {
       directionFilter.reset();
       native('follow', { enabled: false, generation: stream, ...location }).catch(() => {});
     };
-  }, [following, engine, location]);
+  }, [following, engine, location, invalidateSight]);
   useEffect(() => {
     window.__astroskyBack = () => {
       const dialog = document.querySelector<HTMLDialogElement>('.update-window[open], dialog[open]');
@@ -135,26 +159,36 @@ function MobileApp({ capabilities }: { capabilities: Capabilities }) {
     return () => window.removeEventListener('keydown', close);
   }, [alignmentOpen]);
   // Sensor status and the alignment panel need not rebuild the sky's React tree.
-  const sky = useMemo(() => <SkyViewer mobile onEngineReady={setEngine} onLocationChange={onLocation} onAppUpdate={openUpdate} appVersion={capabilities.version} compassFollowing={following} onManualViewChange={stopFollowing} compassControl={
+  const sky = useMemo(() => <SkyViewer mobile onSightReference={capabilities.android ? setReference : undefined} liveRequest={liveRequest} onEngineReady={setEngine} onLocationChange={onLocation} onAppUpdate={openUpdate} appVersion={capabilities.version} compassFollowing={following} onManualViewChange={stopFollowing} compassControl={
       <button type="button" className="compass-button" aria-label="나침반 따라가기" title="나침반 따라가기" aria-pressed={following} disabled={!engine} onClick={toggleFollowing}>
         <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" strokeWidth="1.5"/><path d="M21 7l-2 12-12 6 6-12z" fill="currentColor"/><path d="M16 16l5-9-2 12z" fill="#071426"/></svg>
       </button>
-    } />, [engine, following, capabilities.version, onLocation, openUpdate, stopFollowing, toggleFollowing]);
+    } />, [engine, following, capabilities.android, liveRequest, capabilities.version, onLocation, openUpdate, stopFollowing, toggleFollowing]);
   return <main className={`mobile-app${capabilities.pwa ? ' pwa-app' : ''}`}>
     {sky}
     <aside className="compass-controls">
       {following && <button type="button" className="alignment-toggle" aria-expanded={alignmentOpen} aria-controls="north-alignment" onClick={() => { setAlignmentOpen(open => !open); setMessage(''); }}>
-        북쪽 정렬 {northOffset !== null && <span aria-label="정렬 적용됨">✓</span>}
+        {capabilities.android ? (starCorrection ? '별 정렬' : '방향 정렬') : '북쪽 정렬'} {(northOffset !== null || starCorrection) && <span aria-label="정렬 적용됨">✓</span>}
       </button>}
       {following && alignmentOpen && <section id="north-alignment" className="compass-alignment" aria-label="나침반 정렬">
-        <header><strong>북쪽 정렬</strong><button type="button" aria-label="정렬 창 닫기" onClick={() => { setAlignmentOpen(false); setMessage(''); }}>×</button></header>
-        <p>{sensorReady ? '후면 카메라를 북극성 쪽으로 향한 뒤 정렬하세요.' : '새 방향값을 기다리는 중…'}</p>
-        <div><button type="button" disabled={!sensorReady} onClick={alignNorth}>현재 방향 정렬</button>
-          <button type="button" disabled={northOffset === null} onClick={() => setAlignment(null)}>정렬 초기화</button></div>
-        {northOffset !== null && <small>북쪽 정렬 적용됨</small>}
-        {accuracy < 2 && <small role="status">센서 정확도 낮음 · 기기를 8자 모양으로 움직여 주세요.</small>}
+        <header><strong>{capabilities.android ? '방향 정렬' : '북쪽 정렬'}</strong><button type="button" aria-label="정렬 창 닫기" onClick={() => { setAlignmentOpen(false); setMessage(''); }}>×</button></header>
+        {capabilities.android && <>
+          <p>위도 {location.latitude.toFixed(3)}° · 경도 {location.longitude.toFixed(3)}°</p>
+          <p>{reference ? reference.name + '  방위 ' + normalizeAzimuth(Math.round(reference.azimuthDegrees * 10) / 10).toFixed(1) + '° · 고도 ' + reference.altitudeDegrees.toFixed(1) + '°' : '먼저 검색에서 밝은 별을 선택한 뒤 나침반을 켜세요.'}</p>
+          {reference && (!reference.realtime || Math.abs(Date.now()-reference.time)>30000) &&
+            <button type="button" onClick={()=>{setLiveRequest(v=>v+1);setMessage('');}}>현재 시각으로 돌아가기</button>}
+          {reference && <><p>후면 카메라를 실제 별 쪽으로 향하고 1초간 고정하세요. 추적을 끄면 별 정렬이 풀려요.</p>
+            <button type="button" className="sight-action" disabled={!sensorReady} onClick={alignStar}>선택한 별에 맞추기</button></>}
+          {starCorrection && <small>{starCorrection.name} 기준 · 방위 보정 {signedAngle(-starCorrection.azimuth).toFixed(1)}° · 고도 보정 {(-starCorrection.altitude).toFixed(1)}°</small>}
+        </>}
+        <p>{sensorReady ? '북쪽 기준으로 저장하려면 후면 카메라를 진북으로 향하세요.' : '새 방향값을 기다리는 중…'}</p>
+        <div><button type="button" disabled={!sensorReady} onClick={alignNorth}>북쪽 정렬</button>
+          <button type="button" disabled={northOffset === null && !starCorrection} onClick={() => setAlignment(null)}>정렬 초기화</button></div>
+        {!starCorrection && northOffset !== null && <small>북쪽 정렬 적용됨</small>}
+        {accuracy < 2 && <small role="status">방향 신호 불안정 · 자석이 있는 케이스를 멀리해 주세요.</small>}
         {message && <small role="status">{message}</small>}
       </section>}
+      {following && sensorReady && accuracy < 2 && !alignmentOpen && !message && <p role="status">방향 신호 불안정 · 자석이 있는 케이스를 멀리해 주세요.</p>}
       {message && !alignmentOpen && <p role="status">{message}<button aria-label="안내 닫기" onClick={() => setMessage('')}>×</button></p>}
     </aside>
     {updateOpen && <UpdateWindow version={capabilities.version} onClose={() => setUpdateOpen(false)} />}

@@ -201,6 +201,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         lastSensor = event.timestamp;
         double[] direction = SkyDirection.fromMatrix(rotationMatrix, declination);
         int accuracy = rotation == null ? magneticAccuracy : event.accuracy;
+        if (isRotation && event.values.length > 4 && event.values[4] > Math.toRadians(15))
+            accuracy = Math.min(accuracy, SensorManager.SENSOR_STATUS_ACCURACY_LOW);
         directionPending = true;
         web.evaluateJavascript("window.__astroskyDirection?.(" + direction[0] + "," + direction[1] + "," + accuracy + "," + directionGeneration + ")", ignored -> directionPending = false);
     }

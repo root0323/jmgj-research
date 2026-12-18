@@ -73,6 +73,7 @@ import {
 } from "./skyCatalog";
 import {
   DEFAULT_TIME,
+  brightnessMinute,
   WEEKDAY_LABELS,
   formatDisplayDateTime,
   getCalendarDays,
@@ -100,7 +101,7 @@ const SEOUL = {
 };
 
 const TIME_DISPLAY_UPDATE_INTERVAL_MS = 250;
-const SKY_BRIGHTNESS_DIRECTION_STEP_DEGREES = 2;
+const SKY_BRIGHTNESS_DIRECTION_STEP_DEGREES = 1;
 
 const TIME_SPEEDS = [
   { label: "실시간", multiplier: 1 },
@@ -470,7 +471,7 @@ function CalculationInfoPanel({
   const skyBrightnessLabel = "\uC0AC\uC6A9\uB41C \uD558\uB298 \uBC1D\uAE30";
   const visibleFields = fields.filter(([label]) =>
     [
-      skyBrightnessLabel,
+      skyBrightnessLabel, "자료", "계산 시각", "계산 방향", "간이 참고값",
       "\uB9DD\uC6D0\uACBD \uD55C\uACC4 \uB4F1\uAE09",
       "\uC2DC\uC0C1",
     ].includes(label)
@@ -568,7 +569,7 @@ function centerTargetOnce(
   centerTarget(engine, target, vector, 1.2, true);
 }
 
-export default function SkyViewer({ mobile = false, onEngineReady, onLocationChange, compassControl, compassFollowing = false, onManualViewChange, onAppUpdate, appVersion }: { mobile?: boolean; onEngineReady?: (engine: StellariumEngine) => void; onLocationChange?: (location: ObserverLocation) => void; compassControl?: ReactNode; compassFollowing?: boolean; onManualViewChange?: () => void; onAppUpdate?: () => void; appVersion?: string } = {}) {
+export default function SkyViewer({ mobile = false, onEngineReady, onLocationChange, compassControl, compassFollowing = false, onManualViewChange, onAppUpdate, appVersion, onSightReference, liveRequest = 0 }: { onSightReference?: (reference: (Pick<ObjectInfo, "name" | "azimuthDegrees" | "altitudeDegrees"> & { time: number; realtime: boolean; daylight: boolean }) | null) => void; liveRequest?: number; mobile?: boolean; onEngineReady?: (engine: StellariumEngine) => void; onLocationChange?: (location: ObserverLocation) => void; compassControl?: ReactNode; compassFollowing?: boolean; onManualViewChange?: () => void; onAppUpdate?: () => void; appVersion?: string } = {}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<StellariumEngine | null>(null);
   const engineReadyCallbackRef = useRef(onEngineReady);
@@ -709,11 +710,17 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     () => getCalendarDays(timePickerMonth),
     [timePickerMonth]
   );
-  const skyBrightnessTimeKey = useMemo(() => {
-    const datetime = parseDateTimeLocalValue(timeDraft);
-    datetime.setMinutes(0, 0, 0);
-    return datetime.toISOString();
-  }, [timeDraft]);
+  const skyBrightnessTimeKey = useMemo(() => brightnessMinute(timeDraft), [timeDraft]);
+  useEffect(() => {
+    if (!onSightReference) return;
+    const engine = engineRef.current;
+    onSightReference(compassFollowing && selectedInfo && engine ? {
+      name: selectedInfo.name, altitudeDegrees: selectedInfo.altitudeDegrees,
+      azimuthDegrees: selectedInfo.azimuthDegrees, time: simulatedTimeRef.current.getTime(),
+      realtime: !isTimePaused && timeSpeedIndex === 0 && timeDirection === 1 && !isEditingTime,
+      daylight: isSunAboveHorizon(engine),
+    } : null);
+  }, [compassFollowing, onSightReference, selectedInfo, isTimePaused, timeSpeedIndex, timeDirection, isEditingTime]);
   const automaticSeeing = useAutomaticSeeing(observerLocation, parseDateTimeLocalValue(timeDraft));
   const seeingLabel = automaticSeeing.label ?? "정보 없음";
 
@@ -1266,26 +1273,29 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     }
     setIsSkyBrightnessLoading(true);
 
-    const astronomy = engineRef.current ? getLunarContext(engineRef.current, datetime, weatherSnapshot.location) : null;
-    void evaluateWeather(weatherSnapshot, datetime, skyBrightnessDirection, controller.signal, astronomy)
-      .then((details) => {
-        if (!disposed && skyBrightnessRequestKeyRef.current === requestKey) {
-          setSkyBrightness(details.sqm);
-          setSeeingArcsec(details.seeingArcsec);
-          setWeatherModelSource(details.source);
-        }
-      })
-      .finally(() => {
-        if (
-          isSkyViewerMountedRef.current &&
-          skyBrightnessRequestKeyRef.current === requestKey
-        ) {
-          setIsSkyBrightnessLoading(false);
-        }
-      });
-
+    // Collapse rapid changes during accelerated simulation before entering the WASM worker.
+    const timer = window.setTimeout(() => {
+      const astronomy = engineRef.current ? getLunarContext(engineRef.current, datetime, weatherSnapshot.location) : null;
+      void evaluateWeather(weatherSnapshot, datetime, skyBrightnessDirection, controller.signal, astronomy)
+        .then((details) => {
+          if (!disposed && skyBrightnessRequestKeyRef.current === requestKey) {
+            setSkyBrightness(details.sqm);
+            setSeeingArcsec(details.seeingArcsec);
+            setWeatherModelSource(details.source);
+          }
+        })
+        .finally(() => {
+          if (
+            !disposed && isSkyViewerMountedRef.current &&
+            skyBrightnessRequestKeyRef.current === requestKey
+          ) {
+            setIsSkyBrightnessLoading(false);
+          }
+        });
+    }, 180);
     return () => {
       disposed = true;
+      window.clearTimeout(timer);
       controller.abort();
     };
   }, [
@@ -1436,6 +1446,17 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     setTimePickerDraft(current);
     applyObservationTime(now);
   }
+
+  const lastLiveRequest = useRef(0);
+  useEffect(() => {
+    if (!liveRequest || lastLiveRequest.current === liveRequest) return;
+    lastLiveRequest.current = liveRequest;
+    setTimeSpeedIndex(0);
+    setTimeDirection(1);
+    setIsTimePaused(false);
+    handleUseCurrentTime();
+    updateSelectedInfo();
+  }, [liveRequest, updateSelectedInfo]);
 
   async function handleToggle(name: DisplayToggleName, enabled?: boolean) {
     const engine = engineRef.current;
@@ -1650,10 +1671,32 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
       />
 
       {!fieldOfView.preview && <CalculationInfoPanel
-        fields={selectedInfo?.calculationFields ?? []}
+        fields={selectedInfo ? [
+          ...selectedInfo.calculationFields.map(([label, value]): [string,string] => {
+            if (label !== "사용된 하늘 밝기") return [label,value];
+            if (isSkyBrightnessLoading) return [label,"계산 중"];
+            if (!weatherSnapshot) return [label,"기상 자료 없음"];
+            if (weatherModelSource.startsWith("간이")) return [label,"방향별 계산 불가"];
+            return [label,skyBrightness.toFixed(2) + " mag/arcsec²"];
+          }),
+          ["자료", isSkyBrightnessLoading ? "갱신 중" : weatherModelSource.startsWith("간이") ? "간이값 · 방향 미반영" : "Black Marble · DEM"],
+          ["계산 시각", formatDisplayDateTime(skyBrightnessTimeKey).slice(0,-3)],
+          ...(!isSkyBrightnessLoading && weatherModelSource.startsWith("간이")
+            ? [["간이 참고값", "약 " + skyBrightness.toFixed(1) + " mag/arcsec²"] as [string, string]] : []),
+          ["계산 방향", isSkyBrightnessLoading ? "갱신 중" : !weatherSnapshot || weatherModelSource.startsWith("간이") || !skyBrightnessDirection ? "해당 없음" :
+            "방위 " + skyBrightnessDirection.azimuth + "° · 고도 " + skyBrightnessDirection.altitude + "°"],
+        ] : []}
         isSkyBrightnessLoading={isSkyBrightnessLoading}
       />}
-      {!fieldOfView.preview && <ObjectInfoPanel info={isObjectInfoOpen ? selectedInfo : null} onClose={() => setIsObjectInfoOpen(false)} />}
+      {!fieldOfView.preview && <ObjectInfoPanel info={isObjectInfoOpen && selectedInfo ? {
+        ...selectedInfo, calculationFields: selectedInfo.calculationFields.map(([key, val]): [string,string] => {
+          if (key === '관측 난이도' && isSkyBrightnessLoading) return [key, '계산 중'];
+          if (key === '관측 난이도' && weatherModelSource.startsWith("간이")) return [key, val + " · 간이"];
+          if (key === '사용된 하늘 밝기' && (isSkyBrightnessLoading || weatherModelSource.startsWith("간이")))
+            return [key, isSkyBrightnessLoading ? "계산 중" : "방향별 계산 불가"];
+          return [key,val];
+        })
+      } : null} onClose={() => setIsObjectInfoOpen(false)} />}
     </main>
   );
 }
