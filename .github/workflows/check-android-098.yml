@@ -1,0 +1,50 @@
+name: Validate Android brightness model
+on:
+  push:
+    branches: [codex/release-android-0.9.8]
+    paths:
+      - 'backend/src/app/**'
+      - 'android/tests/brightness098.cjs'
+      - '.github/workflows/check-android-098.yml'
+      - 'android/model/**'
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            backend/src/app
+            android/model
+            android/tests
+      - name: Reuse the verified mobile runtime from the prior Android release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download v0.9.7 -R root0323/jmgj-research -p AstroSky-0.9.7-Android.apk
+          echo '90416b72bdf22833f5c097bb682786f0732a77180e526e76c18baed04d895016  AstroSky-0.9.7-Android.apk' | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED
+          root=Path('runtime')
+          with ZipFile('AstroSky-0.9.7-Android.apk') as z:
+              for item in z.namelist():
+                  if item.startswith('assets/web/mobile-model/pyodide/') and not item.endswith('/'):
+                      file=root/'pyodide'/Path(item).name
+                      file.parent.mkdir(parents=True,exist_ok=True)
+                      file.write_bytes(z.read(item))
+              (root/'old.zip').write_bytes(z.read('assets/web/mobile-model/model.zip'))
+          with ZipFile(root/'old.zip') as old, ZipFile(root/'model.zip','w',compression=ZIP_DEFLATED) as model:
+              model.writestr('catalogue.json',old.read('catalogue.json'))
+              model.write('android/model/mobile.py','backend/src/mobile.py')
+              for item in sorted(Path('backend/src/app').rglob('*.py')):
+                  if 'data' not in item.parts:
+                      model.write(item)
+          PY
+      - name: Test synthetic weather, directional coverage and scattering in the Android WASM runtime
+        run: node android/tests/brightness098.cjs runtime

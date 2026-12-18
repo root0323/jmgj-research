@@ -89,12 +89,12 @@ def magnitude(value):
     return 12.59-2.5*log10(value)
 
 
-def sunlight(sun, zenith, azimuth):
+def sunlight(sun, zenith, azimuth, *, regional=True):
     """Return the beam-integrated solar excess for the two fitted exponents."""
     alt, az = sun
     if alt <= -18:
         return 0., 0.
-    if not -11 <= alt <= -9:
+    if not (-11 <= alt <= -9 if regional else -15 <= alt <= -5):
         raise ValueError('Outside twilight window')
     from .modern_sky import look_vector, sensor_rays
     direction = look_vector(90-alt, az)

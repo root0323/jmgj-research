@@ -753,3 +753,65 @@ def evaluate_cached_weather(payload: CachedWeatherRequest):
         "blackMarbleYear": (model or {}).get("blackMarbleYear"),
         "assetsReady": model is not None,
     }
+
+
+def evaluate_mobile_sky(payload: CachedWeatherRequest, refine=False):
+    """Directional calculations only. A missing field is never a Bortle lookup."""
+    from app.services.sky_brightness_model.core import directional as sky
+    def unavailable(reason):
+        return {"source": "unavailable", "reason": reason, "sqm": None, "assetsReady": False}
+
+    loc = payload.location
+    lat, lon = loc.latitude, loc.longitude
+    alt, az = payload.altitude, payload.azimuth
+    if alt is None or az is None:
+        return unavailable("direction")
+    if alt <= 0:
+        return unavailable("horizon")
+    instant = parse_datetime(payload.datetime)
+    sun = sky.solar_position(instant, lat, lon)
+    if sun[0] > -5:
+        return unavailable("daylight")
+    moon = payload.astronomy
+    if (not moon or abs((parse_datetime(moon.datetime)-instant).total_seconds()) >= 1
+            or abs(moon.location.latitude-lat) >= .00001 or abs(moon.location.longitude-lon) >= .00001):
+        return unavailable("moon")
+
+    target = instant.astimezone(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M")
+    def block(name):
+        return cached_block(payload.responses.get(name, {}))
+
+    aod = cached_value(block("p2"), "aod550", target)
+    percent = cached_value(block("p3"), "totalcloudcover", target)
+    measured_cloud = percent is not None and 0 <= percent <= 100
+    available_aod = aod is not None and 0 <= aod <= 5
+    fraction = percent / 100 if measured_cloud else 0.
+    base, assumed = sky.cloud_height(block("p4"), target) if fraction else (30., False)
+    # Without weather data this is a conditional clear-sky prediction using
+    # the physical model's default aerosol depth and the actual lunar geometry.
+    env = {"aod": aod if available_aod else EnvironmentConfig().aod,
+           "cloudFraction": fraction, "cloudBaseKm": base,
+           "moonZenith": 90.-moon.altitude, "moonAzimuth": moon.azimuth,
+           "moonPhaseAngle": moon.phaseAngle, "moonCloudTransmission": 1.,
+           "assumedCloudBase": assumed, "assumedClear": not measured_cloud,
+           "assumedAod": not available_aod}
+    calibrated = (measured_cloud and available_aod and
+                  sky.applicable(lat,lon,alt,az,instant,aod,fraction) is not None)
+    if refine and calibrated:
+        env["directional"] = (sun, base, assumed)
+    try:
+        result = fetch_black_marble_dem_sqm(lat, lon, env, alt, az)
+    except (OSError, ValueError, ArithmeticError, RuntimeError, MemoryError):
+        return unavailable("calculation")
+    if not result:
+        return unavailable("terrain")
+    sqm = result["sqm"]
+    if "directional" not in env and -15 <= sun[0] <= -5:
+        # Use the existing V-band twilight prior only over its supported range.
+        excess = sky.sunlight(sun, 90.-alt, az, regional=False)[0]
+        sqm = sky.magnitude(sky.luminance(sqm) + excess)
+    if not math.isfinite(sqm):
+        return unavailable("calculation")
+    env.pop("directional", None)
+    return {**result, "sqm": round(clamp(sqm, 8., 23.), 3), "environment": env,
+            "assetsReady": True, "canRefine": calibrated and not refine}

@@ -60,10 +60,8 @@ export function installApi() {
         }
         case '/api/research/assets': return json(terrainState(body.location, body.retry));
         case '/api/research/evaluate': return json(await evaluateModel(body, options?.signal ?? undefined));
-        case '/api/difficulty/sky-brightness': {
-          const latitude = Number(url.searchParams.get('latitude')), longitude = Number(url.searchParams.get('longitude'));
-          return json({ sqm: Math.abs(latitude - 37.5665) < 0.8 && Math.abs(longitude - 126.978) < 0.9 ? 18 : 21.3, seeingArcsec: null, source: 'bortle-fallback' });
-        }
+        case '/api/difficulty/sky-brightness':
+          return json({ sqm: null, source: 'unavailable', reason: 'direction' }, 422);
         default: return json({ error: '지원하지 않는 요청입니다.' }, 404);
       }
     } catch (e) {

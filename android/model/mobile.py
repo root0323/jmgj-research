@@ -85,5 +85,8 @@ def prepare(latitude, longitude):
     return json.dumps({"ready": True, "evicted": evicted})
 
 def evaluate(payload):
-    result = difficulty.evaluate_cached_weather(difficulty.CachedWeatherRequest.model_validate_json(payload))
+    fields = json.loads(payload)
+    refine = fields.pop("refine", False) is True
+    request = difficulty.CachedWeatherRequest.model_validate(fields)
+    result = difficulty.evaluate_mobile_sky(request, refine)
     return json.dumps(result, allow_nan=False)
