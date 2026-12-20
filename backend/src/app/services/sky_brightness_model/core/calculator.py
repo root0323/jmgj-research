@@ -508,6 +508,50 @@ def filter_bright_pixels(pixel_data, keep_radiance_fraction=0.99, min_pixels=50,
 
     return selected
 
+def regional_sources(pixels, origin, radius_km, budget):
+    """Bound terrain rays, not the light in them. Only the standard directional
+    model uses this reducer. Frozen local fits retain their original geometry.
+    Keep strong/near lights explicit. Collapse the tail into polar cells with
+    summed radiance at the closest real pixel to each weighted centroid.
+    """
+    if not pixels:
+        return []
+    coords = np.asarray([p["coord"] for p in pixels], dtype=np.float64)
+    light = np.asarray([p["radiance"] for p in pixels], dtype=np.float64)
+    lat, lon = np.radians(coords).T
+    a, b = map(math.radians, origin)
+    x = np.cos(lat)*np.sin(lon-b)
+    y = math.cos(a)*np.sin(lat) - math.sin(a)*np.cos(lat)*np.cos(lon-b)
+    z = math.sin(a)*np.sin(lat) + math.cos(a)*np.cos(lat)*np.cos(lon-b)
+    distance = 6371.*np.arctan2(np.hypot(x,y), z)
+    valid = np.flatnonzero((distance <= radius_km) & np.isfinite(light) & (light > 0.))
+    if budget <= 0 or len(valid) <= budget:
+        return [pixels[i] for i in valid]
+    # Roughly half the budget for distributed light, 48 azimuths and ten
+    # logarithmic annuli at the default 1000 rays. Include the wrap at north.
+    cells = max(1, budget // 2)
+    rings = max(1, int(math.sqrt(cells / 5.)))
+    sectors = max(1, cells // rings)
+    explicit = budget - rings * sectors
+    priority = light[valid] / (distance[valid]**2 + .25)
+    order = valid[np.argsort(-priority,kind="stable")]
+    result = [pixels[i] for i in order[:explicit]]
+    tail = order[explicit:]
+    bearing = np.arctan2(x[tail], y[tail])
+    sector = np.floor(bearing * (sectors/(2*math.pi)) + .5).astype(int) % sectors
+    ring = np.minimum(rings-1, (rings*np.log1p(distance[tail])/math.log1p(radius_km)).astype(int))
+    group = ring*sectors + sector
+    total = np.bincount(group, weights=light[tail])
+    def centre(coord):
+        return np.bincount(group, weights=light[tail]*coord[tail])[group]/total[group]
+    error = (x[tail]-centre(x))**2 + (y[tail]-centre(y))**2
+    sorted_indices = np.lexsort((tail, error, group))
+    starts = np.r_[True, np.diff(group[sorted_indices]) != 0]
+    for j in sorted_indices[starts]:
+        result.append(dict(pixels[tail[j]], radiance=float(total[group[j]])))
+    return result
+
+
 def prepare_pixel_geometry(
     pixel_data,
     obs_coord,

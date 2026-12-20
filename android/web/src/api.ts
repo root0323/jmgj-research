@@ -66,6 +66,7 @@ export function installApi() {
       }
     } catch (e) {
       if (options?.signal?.aborted) throw options.signal.reason;
+      if (e instanceof Error && e.message === "sky-timeout") return json({error:"계산 시간 초과"},504);
       return json({ error: e instanceof Error ? e.message : '자료 연결 실패' }, 502);
     }
   };

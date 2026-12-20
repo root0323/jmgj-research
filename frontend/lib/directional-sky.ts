@@ -2,7 +2,26 @@ import { modelResponses, type WeatherLocation, type WeatherSnapshot } from "./me
 import type { SkyBrightnessDirection } from "@/components/SkyViewer/difficulty";
 import type { getLunarContext } from "@/components/SkyViewer/coordinates";
 
-export type SkyReading = { sqm: number | null; source: string; canRefine?: boolean };
+export type SkyReading = { sqm: number | null; source: string; canRefine?: boolean; retry?: boolean };
+
+/** Keep the current calculation while the sky ray remains within half a degree
+ * of its original position. Longitude alone is ill-conditioned at the pole. */
+export function stableSkyDirection(
+  current: SkyBrightnessDirection | null, altitude?: number | null, azimuth?: number | null
+): SkyBrightnessDirection | null {
+  if (altitude == null || !Number.isFinite(altitude) || Math.abs(altitude) > 90) return null;
+  if (altitude === 90) return current?.altitude === 90 && current.azimuth === 0 ? current : {altitude, azimuth:0};
+  if (azimuth == null || !Number.isFinite(azimuth)) return null;
+  const rad = Math.PI / 180;
+  if (current?.altitude != null && current.azimuth != null && (current.altitude > 0) === (altitude > 0)) {
+    const h = Math.sin((altitude-current.altitude)*rad/2)**2 +
+      Math.cos(altitude*rad)*Math.cos(current.altitude*rad)*Math.sin((azimuth-current.azimuth)*rad/2)**2;
+    if (h < Math.sin(.25*rad)**2) return current;
+  }
+  const rounded = Math.round(altitude * 100) / 100;
+  return {altitude: rounded || altitude, azimuth: rounded === 90 ? 0 : ((Math.round(azimuth*100)%36000+36000)%36000)/100};
+}
+
 const missing: Record<string,string> = {
   direction: "천체를 선택하세요",
   horizon: "지평선 아래",
@@ -10,6 +29,7 @@ const missing: Record<string,string> = {
   moon: "달 위치를 확인할 수 없음",
   terrain: "지형·야간광 확인 필요",
   calculation: "방향별 계산 실패",
+  timeout: "계산 시간 초과",
 };
 
 export async function readDirectionalSky(
@@ -17,20 +37,20 @@ export async function readDirectionalSky(
   weather: WeatherSnapshot | null, moon: ReturnType<typeof getLunarContext>,
   signal: AbortSignal, refine = false
 ): Promise<SkyReading> {
-  const failed = (reason: string): SkyReading => ({ sqm: null, source: missing[reason] ?? missing.calculation });
+  const failed = (reason: string): SkyReading => ({ sqm: null, source: missing[reason] ?? missing.calculation, retry: !reason || reason === "timeout" || reason === "calculation" });
   if (direction.altitude == null || direction.azimuth == null) return failed("direction");
   if (direction.altitude <= 0) return failed("horizon");
   if (!moon) return failed("moon");
   try {
     const response = await fetch("/api/research/evaluate", {
-      method: "POST", headers: { "Content-Type": "application/json" }, signal,
+      method: "POST", headers: { "Content-Type": "application/json", "X-AstroSky-Directional": "1" }, signal,
       body: JSON.stringify({
         location, datetime: time.toISOString(), altitude: direction.altitude,
         azimuth: direction.azimuth, responses: weather ? modelResponses(weather) : {},
         astronomy: moon, ...(refine ? { refine: true } : {}),
       }),
     });
-    if (!response.ok) return failed("calculation");
+    if (!response.ok) return failed(response.status === 504 ? "timeout" : "calculation");
     const data = await response.json();
     if (data?.assetsReady !== true || !["black-marble-dem", "sqm-l-directional"].includes(data.source)
       || !Number.isFinite(data.sqm) || data.sqm < 8 || data.sqm > 23) return failed(data?.reason);

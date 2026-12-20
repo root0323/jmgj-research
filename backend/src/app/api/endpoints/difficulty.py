@@ -276,8 +276,9 @@ def fetch_black_marble_dem_sqm(
     max_pixels = get_int_env("SKY_BRIGHTNESS_MAX_PIXELS", 1000)
     min_pixels = min(max_pixels, get_int_env("SKY_BRIGHTNESS_MIN_PIXELS", 50))
     keep_fraction = clamp(get_float_env("SKY_BRIGHTNESS_KEEP_RADIANCE_FRACTION", 0.99), 0.0, 1.0)
+    regional = not (feature_environment or {}).get("directional")
     fingerprints = [(str(p), p.stat().st_size, p.stat().st_mtime_ns) for p in [*h5_paths, dem_path]]
-    cache_key = f"{fingerprints}|{latitude:.4f}|{longitude:.4f}|{radius_km:.1f}|{max_pixels}|{keep_fraction:.3f}"
+    cache_key = f"{fingerprints}|{latitude:.6f}|{longitude:.6f}|{radius_km}|{max_pixels}|{min_pixels}|{keep_fraction}|{regional}"
     cached = BLACK_MARBLE_GEOMETRY_CACHE.get(cache_key)
 
     if cached is None:
@@ -302,12 +303,15 @@ def fetch_black_marble_dem_sqm(
                 if np.ma.getmaskarray(terrain).any() or not np.isfinite(terrain).all() or (terrain < -500).any():
                     return None
                 dem_data = (np.asarray(terrain), src.window_transform(window))
+                if regional:
+                    from app.services.sky_brightness_model.core.calculator import regional_sources
+                    raw_pixels = regional_sources(raw_pixels, (latitude, longitude), radius_km, max_pixels)
                 prepared_pixels = prepare_pixel_geometry(
                     raw_pixels,
                     (latitude, longitude),
                     max_radius_km=radius_km,
                     dem_data=dem_data,
-                    keep_radiance_fraction=keep_fraction,
+                    keep_radiance_fraction=1.0 if regional else keep_fraction,
                     min_pixels=min_pixels,
                     max_pixels=max_pixels,
                 )
@@ -755,6 +759,16 @@ def evaluate_cached_weather(payload: CachedWeatherRequest):
     }
 
 
+class DirectionalRequest(CachedWeatherRequest):
+    refine: bool = False
+
+
+@router.post("/directional")
+def evaluate_directional(payload: DirectionalRequest):
+    """Use the same lunar, weather, terrain and refinement rules as WASM."""
+    return evaluate_mobile_sky(payload, payload.refine)
+
+
 def evaluate_mobile_sky(payload: CachedWeatherRequest, refine=False):
     """Directional calculations only. A missing field is never a Bortle lookup."""
     from app.services.sky_brightness_model.core import directional as sky
@@ -768,6 +782,8 @@ def evaluate_mobile_sky(payload: CachedWeatherRequest, refine=False):
         return unavailable("direction")
     if alt <= 0:
         return unavailable("horizon")
+    if alt == 90:
+        az = 0.
     instant = parse_datetime(payload.datetime)
     sun = sky.solar_position(instant, lat, lon)
     if sun[0] > -5:

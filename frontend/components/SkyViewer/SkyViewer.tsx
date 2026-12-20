@@ -52,7 +52,7 @@ import { PersonalWeatherPanel } from "./PersonalWeatherPanel";
 import { usePersonalWeather } from "./usePersonalWeather";
 import { readObserver, saveObserver } from "@/lib/personal-settings";
 import { weatherAt } from "@/lib/weather-evaluation";
-import { readDirectionalSky, type SkyReading } from "@/lib/directional-sky";
+import { stableSkyDirection, readDirectionalSky, type SkyReading } from "@/lib/directional-sky";
 import { getLunarContext } from "./coordinates";
 import { useAutomaticSeeing } from "./useAutomaticSeeing";
 import { useAutomaticTerrain } from "./useAutomaticTerrain";
@@ -101,7 +101,7 @@ const SEOUL = {
 };
 
 const TIME_DISPLAY_UPDATE_INTERVAL_MS = 250;
-const SKY_BRIGHTNESS_DIRECTION_STEP_DEGREES = 1;
+
 
 const TIME_SPEEDS = [
   { label: "실시간", multiplier: 1 },
@@ -141,16 +141,6 @@ function readStoredTelescopeSettings(): TelescopeSettings {
   } catch {
     return DEFAULT_TELESCOPE_SETTINGS;
   }
-}
-
-function quantizeSkyBrightnessDirection(
-  direction: SkyBrightnessDirection
-): SkyBrightnessDirection {
-  const step = SKY_BRIGHTNESS_DIRECTION_STEP_DEGREES;
-  return {
-    altitude: Math.round((direction.altitude ?? 0) / step) * step,
-    azimuth: (((Math.round((direction.azimuth ?? 0) / step) * step) % 360) + 360) % 360,
-  };
 }
 
 const DEEP_SKY_IMAGE_FOV = 8 * DEG_TO_RAD;
@@ -463,9 +453,11 @@ function isSunAboveHorizon(engine: StellariumEngine) {
 function CalculationInfoPanel({
   fields,
   isSkyBrightnessLoading,
+  onRetry,
 }: {
   fields: Array<[string, string]>;
   isSkyBrightnessLoading: boolean;
+  onRetry?: () => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const skyBrightnessLabel = "\uC0AC\uC6A9\uB41C \uD558\uB298 \uBC1D\uAE30";
@@ -497,6 +489,7 @@ function CalculationInfoPanel({
         </span>
         <span>{isOpen ? "\uC811\uAE30" : "\uD3BC\uCE58\uAE30"}</span>
       </button>
+      {onRetry && <button type="button" onClick={onRetry}>밝기 계산 다시 시도</button>}
       {isOpen && (
         <dl>
           {visibleFields.map(([label, value]) => (
@@ -682,25 +675,9 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
   const weatherSnapshot = weather.snapshot;
   const applySelectedInfo = useCallback((info: ObjectInfo | null) => {
     setSelectedInfo(info);
-    setSkyBrightnessDirection((current) => {
-      const next = info
-        ? quantizeSkyBrightnessDirection({
-            altitude: info.altitudeDegrees,
-            azimuth: info.azimuthDegrees,
-          })
-        : null;
-
-      if (!current && !next) return current;
-      if (current && next) {
-        const sameAltitude =
-          Math.abs((current.altitude ?? 0) - (next.altitude ?? 0)) < 0.001;
-        const sameAzimuth =
-          Math.abs((current.azimuth ?? 0) - (next.azimuth ?? 0)) < 0.001;
-        if (sameAltitude && sameAzimuth) return current;
-      }
-
-      return next;
-    });
+    setSkyBrightnessDirection(current => info
+      ? stableSkyDirection(current, info.altitudeDegrees, info.azimuthDegrees)
+      : null);
   }, []);
 
   const statusText = useMemo(() => {
@@ -724,6 +701,7 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     terrainKey: terrain.readyKey, weather: weatherSnapshot, engineReady: status === "ready",
   }), [observerLocation.latitude, observerLocation.longitude, skyBrightnessTimeKey,
     skyBrightnessDirection, terrain.readyKey, weatherSnapshot, status]);
+  const [skyRetry, retrySky] = useState(0);
   const [reading, setReading] = useState<(SkyReading & { request: typeof skyRequest }) | null>(null);
   const activeSky = reading?.request === skyRequest ? reading : null;
   const skyBrightness = activeSky?.sqm ?? null;
@@ -1286,7 +1264,7 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
       const first = await readDirectionalSky(site, time, direction, weather, moon, signal);
       if (signal.aborted) return;
       // Give every site the physical result before any optional regional refinement.
-      if (!first.canRefine || !mobile) {
+      if (!first.canRefine) {
         setReading({ ...first, request: skyRequest });
         return;
       }
@@ -1298,7 +1276,7 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [skyRequest, aboveHorizon, mobile]);
+  }, [skyRequest, aboveHorizon, skyRetry]);
 
   const applyObservationTime = useCallback((value: string | Date) => {
     const engine = engineRef.current;
@@ -1677,8 +1655,10 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
           ["자료", weatherModelSource],
           ["계산 시각", formatDisplayDateTime(skyBrightnessTimeKey).slice(0,-3)],
           ["계산 방향", !hasDirection ? "해당 없음" :
+            skyBrightnessDirection?.altitude === 90 ? "천정 · 고도 90°" :
             "방위 " + skyBrightnessDirection?.azimuth + "° · 고도 " + skyBrightnessDirection?.altitude + "°"],
         ] : []}
+        onRetry={activeSky?.retry ? () => { setReading(null); retrySky(n => n+1); } : undefined}
         isSkyBrightnessLoading={isSkyBrightnessLoading}
       />}
       {!fieldOfView.preview && <ObjectInfoPanel info={isObjectInfoOpen && selectedInfo ? {
