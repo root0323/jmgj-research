@@ -31,7 +31,11 @@ public class MainActivity extends Activity implements SensorEventListener {
     private final HeadingFusion heading = new HeadingFusion();
     private boolean usingRotation, disturbed;
     private long magneticTime, absoluteTime;
-    private double expectedField;
+    private double expectedField, expectedDip;
+    private final float[] fieldSample = new float[3];
+    private boolean checkingField, badDip;
+    private int sentLevel = -1, sentRotation = -1;
+    private double sentAz, sentAlt, sentRoll;
     private int absoluteAccuracy;
     private float[] gravity, magnetic;
     private boolean following, paused;
@@ -179,6 +183,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         public void follow(boolean enabled, double latitude, double longitude, long generation) {
                 GeomagneticField field = new GeomagneticField((float)latitude, (float)longitude, 0, System.currentTimeMillis());
                 declination = field.getDeclination();
+                expectedDip = field.getInclination();
                 expectedField = field.getFieldStrength() / 1000.0;
                 directionGeneration = generation;
                 following = enabled;
@@ -191,7 +196,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         heading.reset();
         sensorStarted = SystemClock.elapsedRealtimeNanos();
         magneticTime = absoluteTime = 0;
-        disturbed = directionPending = false;
+        disturbed = directionPending = checkingField = badDip = false;
+        sentLevel = sentRotation = -1;
         magneticAccuracy = absoluteAccuracy = SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM;
         if (!following || paused) return;
         usingRotation = rotation != null && sensors.registerListener(this, rotation, SensorManager.SENSOR_DELAY_GAME);
@@ -200,7 +206,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         } else if (accelerometer != null) {
             sensors.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_GAME);
         }
-        if (magnetometer != null) sensors.registerListener(this, magnetometer,
+        if (magnetometer != null) checkingField = sensors.registerListener(this, magnetometer,
                 usingRotation ? SensorManager.SENSOR_DELAY_UI : SensorManager.SENSOR_DELAY_GAME);
     }
 
@@ -209,6 +215,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (!following || paused || time < sensorStarted) return;
         int type = event.sensor.getType();
         if (type == Sensor.TYPE_MAGNETIC_FIELD) {
+            if (time <= magneticTime) return;
+            System.arraycopy(event.values, 0, fieldSample, 0, 3);
             magneticTime = time;
             magneticAccuracy = event.accuracy;
             disturbed = HeadingFusion.disturbed(event.values[0], event.values[1], event.values[2], expectedField);
@@ -226,6 +234,8 @@ public class MainActivity extends Activity implements SensorEventListener {
             } else {
                 absoluteTime = time;
                 absoluteAccuracy = event.accuracy;
+                if (checkingField && magneticTime != 0 && Math.abs(time - magneticTime) <= 25_000_000L)
+                    badDip = HeadingFusion.badDip(rotationMatrix, fieldSample, expectedDip);
                 if (event.values.length > 4 && event.values[4] > Math.toRadians(12))
                     absoluteAccuracy = Math.min(absoluteAccuracy, SensorManager.SENSOR_STATUS_ACCURACY_LOW);
                 heading.north(rotationMatrix, time, accuracy(time) >= SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM);
@@ -234,6 +244,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         } else {
             if (type == Sensor.TYPE_ACCELEROMETER) gravity = gravityFilter.update(event.values, time);
             if (gravity == null || magnetic == null || !SensorManager.getRotationMatrix(rotationMatrix, null, gravity, magnetic)) return;
+            badDip = HeadingFusion.badDip(rotationMatrix, magnetic, expectedDip);
             absoluteAccuracy = magneticAccuracy;
             absoluteTime = time;
         }
@@ -242,10 +253,20 @@ public class MainActivity extends Activity implements SensorEventListener {
         int displayRotation = getWindowManager().getDefaultDisplay().getRotation();
         double roll = SkyDirection.rollDegrees(rotationMatrix, displayRotation);
         if (!Double.isFinite(direction[0]) || !Double.isFinite(direction[1]) || !Double.isFinite(roll)) return;
+        int level = accuracy(time);
+        if (usingRotation && heading.suspect()) level = Math.min(level, SensorManager.SENSOR_STATUS_ACCURACY_LOW);
+        // No need to wake the WebView for every stationary sample. Retain a
+        // heartbeat and always send the first motion, rotation or quality change.
+        if (level == sentLevel && displayRotation == sentRotation && time - lastSensor < 220_000_000L
+                && Math.abs(direction[1] - sentAlt) < .035
+                && Math.abs(Math.IEEEremainder(direction[0] - sentAz, 360)) < .035
+                && Math.abs(Math.IEEEremainder(roll - sentRoll, 360)) < .035) return;
+        sentAz = direction[0]; sentAlt = direction[1]; sentRoll = roll;
+        sentLevel = level; sentRotation = displayRotation;
         lastSensor = time;
         long session = sensorStarted;
         directionPending = true;
-        web.evaluateJavascript("window.__astroskyDirection?.(" + direction[0] + "," + direction[1] + "," + accuracy(time)
+        web.evaluateJavascript("window.__astroskyDirection?.(" + direction[0] + "," + direction[1] + "," + level
                 + "," + directionGeneration + "," + roll + "," + displayRotation + "," + (time / 1_000_000.0) + ")",
                 ignored -> { if (session == sensorStarted) directionPending = false; });
     }
@@ -255,8 +276,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (time - absoluteTime > 500_000_000L) level = SensorManager.SENSOR_STATUS_ACCURACY_LOW;
         if (magneticTime != 0 && Math.abs(time - magneticTime) < 500_000_000L) {
             level = Math.min(level, magneticAccuracy);
-            if (disturbed) level = Math.min(level, SensorManager.SENSOR_STATUS_ACCURACY_LOW);
-        }
+            if (disturbed || badDip) level = Math.min(level, SensorManager.SENSOR_STATUS_ACCURACY_LOW);
+        } else if (checkingField) level = Math.min(level, SensorManager.SENSOR_STATUS_ACCURACY_LOW);
         return level;
     }
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) { if (sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD) magneticAccuracy = accuracy; }

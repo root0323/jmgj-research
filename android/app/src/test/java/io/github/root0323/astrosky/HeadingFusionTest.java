@@ -72,6 +72,24 @@ public class HeadingFusionTest {
         f.relative(pose(110,30,0),100*DT);
         assertFalse(f.ready(100*DT));
     }
+    @Test public void plausibleStrengthWithWrongInclination() {
+        float[] m = pose(0,0,0);
+        assertFalse(HeadingFusion.badDip(m,new float[]{0,-40,-30},53.13));
+        assertTrue(HeadingFusion.badDip(m,new float[]{0,0,-50},53.13));
+    }
+    @Test public void rejectsShortFalseNorthButAcceptsPersistentRecalibration() {
+        HeadingFusion f = new HeadingFusion();
+        for (int i=1; i<=300; ++i) {
+            double az = (i*2) % 360;
+            double bias = (i>12 && i<43) || i>=65 ? 21 : 0;
+            f.relative(pose(az,89.98,89),i*DT);
+            f.north(pose(az+bias,89.98,89),i*DT,true);
+            if (i<105) angle(0,f.correctionDegrees());
+            if (i==18) assertTrue(f.suspect());
+        }
+        assertFalse(f.suspect());
+        assertEquals(21,f.correctionDegrees(),.1);
+    }
     @Test public void localFieldMagnitudeGuard() {
         assertFalse(HeadingFusion.disturbed(30,0,-40,49));
         assertTrue(HeadingFusion.disturbed(30,30,-80,49));
