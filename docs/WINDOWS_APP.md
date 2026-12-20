@@ -1,5 +1,23 @@
 # Windows 앱 미리보기
 
+## 0.9.9 · 천정 부근의 방향별 밝기와 Windows 계산 경로 통합
+
+2026-12-20에 소스 `d2077177533d3e6a545480ba77a37376f9339421`를 기준으로 빌드했다. 설치 프로그램과 업데이트 파일은 `0.9.9` 버전의 데스크톱 패키지와 잠금 파일을 사용한다. [Windows 빌드와 진단 기록](https://github.com/root0323/jmgj-research/actions/runs/50626897559)에 설치 프로그램, 차등 다운로드 파일, 업데이트 목록, PWA ZIP의 SHA-256을 기록했다.
+
+1. 빈 Windows 환경에서 의존성을 설치하고 검증된 0.9.8의 공개 카탈로그와 정적 자료만 재사용했다. 현재 소스에서 Next 서버와 PyInstaller 계산 서버를 새로 빌드하고 Electron으로 x64 NSIS 패키지를 생성했다. 이전 설치 프로그램이나 서버를 재사용하지 않았다.
+2. Python 70개, Node 37개, 프런트엔드 138개, PWA 14개 테스트가 통과했다. 합성 광원으로 반경 밖 제외와 약한 광원의 광량 보존을 확인했다. 실제 관측 오차를 평가한 결과는 아니다.
+3. 최종 패키지의 AstroSky.exe를 독립 프로필에서 `--diagnostics`로 실행했다. 1.627초에 준비 완료, 비인증 접근 403, 업데이트 설정과 야간광 카탈로그 연결, 대용량 타일 미포함을 확인했다. 프런트와 계산 서버 모두 코드 0으로 종료했다.
+4. 배포 시 APK 서명과 SHA-256, Windows 목록의 SHA-512, blockmap 크기 합계, PWA의 오프라인 자료와 Android 계산 모듈을 확인한다. 기존 설치 및 업데이트 캐시 관리 정책은 그대로 유지한다.
+
+| 파일 | SHA-256 |
+| --- | --- |
+| jmgj-backend.exe | `12660a2800bffb9bb777a73993981532d983d98d90a3c87e81021f1a176f47a5` |
+| jmgj-backend.pkg | `5f83dd0fa16cc7108f59f81db88ffdb1ba39d60849126ca5dc9707456361566f` |
+| AstroSky-0.9.9-PWA.zip | `4506765480e3097328b0db61327be763f9817df2405f5b3c58ea0cdd2fdeacae` |
+| JMGJ-Research-0.9.9-Windows-x64-Setup.exe | `58d0bc18807fc2b40d19430f369efca5cf4005b55d69b411bde71dbacbb4e864` |
+| JMGJ-Research-0.9.9-Windows-x64-Setup.exe.blockmap | `d14bf4b1c39f4ffce6393dc334dc465a699280fa6f2c4bedfd43e5a7af8106ce` |
+| latest.yml | `d12df0c7b152780301dda91b730ae3a42edeb5a0304421fa7414a7afcb3e755d` |
+
 ## 0.9.3 · 별자리 이름의 반대편 투영 오류 수정
 
 궁수자리의 Nunki를 중심에 놓으면 `Sagittarius`와 함께 반대편 쌍둥이자리의 `Gemini`가 보이고, 다른 이름도 겹쳐 나타나는 0.9.2 화면을 재현했다. 번들 별자리 자료의 이름·좌표 연결은 정상이지만 엔진의 GeoJSON Point 제목이 카메라 뒤쪽에서도 투영되는 문제였다. 별자리 연결선은 기존 엔진으로 유지하고, 이름은 같은 88개 별자리의 좌표를 관측·화면 좌표로 변환해 앞쪽 반구와 화면 안에서만 표시한다. 지평을 켜면 고도 0도 아래의 이름도 숨긴다. 같은 이름 레이어를 중복 출력하지 않도록 기존 Point 제목은 엔진 입력에서 제외한다.

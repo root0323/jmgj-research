@@ -1,0 +1,122 @@
+name: Release verified AstroSky 0.9.9
+on:
+  push:
+    branches: [codex/release-0.9.9]
+    paths: ['.github/workflows/release-099.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency: astrosky-release-099
+jobs:
+  release:
+    if: github.repository == 'root0323/jmgj-research'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/transfer-099
+      - name: Fetch and pin tested public packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: root0323/jmgj-research
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$REPO/releases/latest --jq .tag_name)" = v0.9.8
+          test "$(gh api repos/$REPO/actions/runs/50626897559 --jq .head_sha)" = d2077177533d3e6a545480ba77a37376f9339421
+          test "$(gh api repos/$REPO/actions/runs/50626897559 --jq .conclusion)" = success
+          test "$(gh api repos/$REPO/actions/runs/50625545708 --jq .head_sha)" = eccaf01f6e25bcf803a4b234f10df98037d9826a
+          test "$(gh api repos/$REPO/actions/runs/50625545708 --jq .conclusion)" = success
+          mkdir -p previous out
+          gh run download 50625545708 -R "$REPO" -n android-099-unsigned-native
+          gh run download 50626897559 -R "$REPO" -n windows-pwa-099 -D out
+          gh release download v0.9.8 -R "$REPO" -p 'AstroSky-0.9.8-Android.apk' -D previous
+          sha256sum --check <<'SUMS'
+          a7d88b66569ffa0cae701ac59b30c1b20e09da2c25bf2cd1044e0ff199fa5b58  previous/AstroSky-0.9.8-Android.apk
+          956cc42ace5edf4f8179f1037894b4cf01cef8c98e3477a17c3af97e5073319d  app-release-unsigned.apk
+          4506765480e3097328b0db61327be763f9817df2405f5b3c58ea0cdd2fdeacae  out/AstroSky-0.9.9-PWA.zip
+          58d0bc18807fc2b40d19430f369efca5cf4005b55d69b411bde71dbacbb4e864  out/JMGJ-Research-0.9.9-Windows-x64-Setup.exe
+          d14bf4b1c39f4ffce6393dc334dc465a699280fa6f2c4bedfd43e5a7af8106ce  out/JMGJ-Research-0.9.9-Windows-x64-Setup.exe.blockmap
+          d12df0c7b152780301dda91b730ae3a42edeb5a0304421fa7414a7afcb3e755d  out/latest.yml
+          SUMS
+      - name: Verify complete binary, Android identity, upgrade certificate and signatures
+        run: |
+          set -euo pipefail
+          cp .github/transfer-099/android-099.delta .
+          python3 .github/transfer-099/verify.py
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          test -x "$tools/apksigner" || tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          for file in previous/*.apk out/*.apk; do
+            "$tools/apksigner" verify --verbose --print-certs "$file" > "$RUNNER_TEMP/astrosky-cert.txt"
+            grep -Fx 'Signer #1 certificate SHA-256 digest: e5b8e6099682eb248b624e2baa28c2450e6ea8188409db784ecb9f596542c9d9' "$RUNNER_TEMP/astrosky-cert.txt"
+          done
+          "$tools/aapt" dump badging out/AstroSky-0.9.9-Android.apk > app.txt
+          grep -F "package: name='io.github.root0323.astrosky' versionCode='909' versionName='0.9.9'" app.txt
+          "$tools/zipalign" -c 4 out/AstroSky-0.9.9-Android.apk
+          python3 - <<'PY'
+          import hashlib, base64, re, json, zipfile, io
+          from pathlib import Path
+          root=Path('out')
+          assets={p.name for p in root.iterdir()}
+          apk='AstroSky-0.9.9-Android.apk'
+          pwa='AstroSky-0.9.9-PWA.zip'
+          win='JMGJ-Research-0.9.9-Windows-x64-Setup.exe'
+          assert assets=={apk,pwa,win,win+'.blockmap','latest.yml'}
+          meta=(root/'latest.yml').read_text('utf-8')
+          assert re.search(r'^version: 0\.9\.9\s*$',meta,re.M)
+          assert 'path: '+win in meta and 'url: '+win in meta
+          with (root/win).open('rb') as f:
+              assert f.read(2)==b'MZ'
+              f.seek(0)
+              update=base64.b64encode(hashlib.file_digest(f,'sha512').digest()).decode()
+          assert re.findall(r'sha512:\s+(\S+)',meta)==[update,update]
+          assert 'size: '+str((root/win).stat().st_size) in meta
+          import gzip
+          with gzip.open(root/(win+'.blockmap')) as stream:
+              blocks=json.load(stream)
+          assert sum(sum(entry['sizes']) for entry in blocks['files'])==(root/win).stat().st_size
+          def model(z,n):
+              return zipfile.ZipFile(io.BytesIO(z.read(n)))
+          with zipfile.ZipFile(root/pwa) as web, zipfile.ZipFile(root/apk) as android:
+              assert web.testzip() is None
+              assert {'build/index.html','build/sw.js','server/worker.mjs','wrangler.jsonc','README.md'} <= set(web.namelist())
+              assert not any(n.endswith(('.key','.jks','.env','.h5','.tif','.csv','.pem','.tsv')) or '/research/' in n for n in web.namelist())
+              manifest=json.loads(web.read('build/offline-assets.json'))
+              assert manifest['version']=='0.9.9'
+              big=json.loads(web.read('build/large-assets.json'))
+              for f in manifest['files']:
+                  url=f['url']
+                  data=b''.join(web.read('build'+part) for part in big.get(url,{}).get('parts',[url]))
+                  assert len(data)==f['bytes'] and hashlib.sha256(data).hexdigest()==f['hash']
+              with model(web,'build/mobile-model/model.zip') as a, model(android,'assets/web/mobile-model/model.zip') as b:
+                  assert sorted(a.namelist())==sorted(b.namelist())
+                  for n in a.namelist():
+                      assert a.read(n)==b.read(n),n
+          print('Verified three packages, PWA offline assets, installer SHA-512 and blockmap coverage')
+          PY
+      - name: Publish the tested tag only after verifying the draft assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: root0323/jmgj-research
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$REPO/releases/latest --jq .tag_name)" = v0.9.8
+          gh release create v0.9.9 --repo "$REPO" --draft --target d2077177533d3e6a545480ba77a37376f9339421 --title "AstroSky 0.9.9 · 천정 부근 밝기 계산과 자동 방향 추적" --notes-file .github/transfer-099/notes.md out/*.apk out/*.zip out/*.exe out/*.blockmap out/latest.yml
+          gh api "repos/$REPO/releases?per_page=100" --jq '.[] | select(.tag_name == "v0.9.9" and .draft)' > draft.json
+          python3 - <<'PY'
+          import json,hashlib,pathlib
+          d=json.load(open('draft.json'))
+          assert d['draft'] and not d['prerelease'] and d['target_commitish']=='d2077177533d3e6a545480ba77a37376f9339421'
+          assert len(d['assets'])==5
+          for f in d['assets']:
+              p=pathlib.Path('out')/f['name']
+              assert f['state']=='uploaded' and f['size']==p.stat().st_size
+              assert f['digest']=='sha256:'+hashlib.sha256(p.read_bytes()).hexdigest()
+          PY
+          test "$(gh api repos/$REPO/releases/latest --jq .tag_name)" = v0.9.8
+          id=$(jq -r .id draft.json)
+          gh api --method PATCH "repos/$REPO/releases/$id" -F draft=false -f make_latest=true --jq .html_url
+
+
