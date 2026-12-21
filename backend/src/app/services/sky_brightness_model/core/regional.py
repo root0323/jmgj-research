@@ -3,6 +3,7 @@ The optional local SQM-L fit still uses its original geometry and coefficients.
 """
 import math
 import numpy as np
+from dataclasses import replace
 from .config import BLACK_MARBLE_RADIANCE_TO_SI
 from .calculator import LightPollutionModel, calculate_target_coordinate, regional_sources
 
@@ -14,8 +15,41 @@ def regional_config(config):
     Match the existing directional branch aerosol asymmetry. These are
     regional defaults, not measurements of a particular town or direction.
     """
-    from dataclasses import replace
     return replace(config,Q=.15,q=.10,g=.75)
+
+
+def zenith_config(config, site):
+    """Independent absolute-light calibration, never used for angular contrast.
+
+    Preserve the existing application prior outside the local fit. The local
+    q=0.35 is an empirical effective coefficient selected on five zenith
+    readings, not a measured fraction of light emitted by individual lamps.
+    Taper the coefficient change over the adjacent ring to avoid a GPS seam.
+    """
+    from .directional import CENTER, RADIUS_M
+    north = site[0]-CENTER[0]
+    east = (site[1]-CENTER[1])*math.cos(math.radians(CENTER[0]))
+    radius = 111200.*math.hypot(north,east)/RADIUS_M
+    if radius >= 2.:
+        return config
+    t = max(0.,radius-1.)
+    t = t*t*(3.-2.*t)
+    return replace(config,Q=.15+t*(config.Q-.15),q=.35+t*(config.q-.35),
+                   g=.75+t*(config.g-.75))
+
+
+def add_angular_excess(zenith, reference, ray):
+    """Combine in linear radiance. The template contributes zero at the pole.
+
+    Where the template alone is stronger than the entire anchor, scale its
+    anisotropic part down uniformly in every direction. This prevents negative
+    artificial radiances in dark directions without clipping individual rays.
+    """
+    if reference <= 0.:
+        return zenith+ray
+    if reference > zenith:
+        return zenith*(ray/reference)
+    return (zenith-reference)+ray
 
 
 def elevations(dem, lat, lon):
@@ -124,8 +158,32 @@ def artificial(sources, z, az, top, cfg, cloudy):
     return total*cfg.pixel_area
 
 
-def evaluate(sources, site, angles, moon, cfg, dem, radius, env):
-    cfg = regional_config(cfg)
+def artificial_column(sources, z, az, height, cloudy, anchor, shape, cache):
+    # The optional cache is owned by a single immutable source/terrain entry.
+    # Only two sky columns are retained, independent of azimuth and lunar time.
+    def optics(c):
+        return (c.Q,c.q,c.g,c.aod,c.tau0_m,c.scale_height,c.gamma,c.omega_a,
+                c.rho_albedo,c.pixel_area)
+    key = (height,optics(anchor),optics(shape))
+    saved = cache.get(cloudy) if cache is not None else None
+    if saved is None or saved[0] != key:
+        zenith = artificial(sources,0.,0.,height,anchor,cloudy)
+        reference = None
+    else:
+        _,zenith,reference = saved
+    if z != 0. and reference is None:
+        reference = artificial(sources,0.,0.,height,shape,cloudy)
+    if cache is not None:
+        cache[cloudy] = (key,zenith,reference)
+    if z == 0.:
+        return zenith
+    ray = artificial(sources,z,az,height,shape,cloudy)
+    return add_angular_excess(zenith,reference,ray)
+
+
+def evaluate(sources, site, angles, moon, cfg, dem, radius, env, column_cache=None):
+    anchor = zenith_config(cfg,site)
+    shape = regional_config(cfg)
     z, az = map(math.radians,angles)
     fraction = cfg.cloud_fraction if cfg.cloud_base_h < 30 else 0.
     height = cfg.cloud_base_h
@@ -137,11 +195,12 @@ def evaluate(sources, site, angles, moon, cfg, dem, radius, env):
         height = min(30.,max(.1,height))
         env["cloudBaseAboveSiteKm"] = round(height,3)
     sources = finite_sources(sources,cfg.pixel_area)
-    clear = artificial(sources,z,az,30.,cfg,False) if fraction < 1 else 0.
-    overcast = artificial(sources,z,az,height,cfg,True) if fraction else 0.
+    clear = artificial_column(sources,z,az,30.,False,anchor,shape,column_cache) if fraction < 1 else 0.
+    overcast = artificial_column(sources,z,az,height,True,anchor,shape,column_cache) if fraction else 0.
     # Mix radiance, before logarithms. Cloud fraction is a coverage weight.
     artificial_si = ((1-fraction)*clear+fraction*overcast)*cfg.art_scale*BLACK_MARBLE_RADIANCE_TO_SI
-    model = LightPollutionModel(cfg)
+    # Moon and natural background do not participate in the city-light fit.
+    model = LightPollutionModel(replace(cfg,g=.75))
     moonlight = 0.
     if moon[0] < 90:
         end = calculate_target_coordinate(*site,moon[1],radius)

@@ -347,7 +347,7 @@ def fetch_black_marble_dem_sqm(
             from app.services.sky_brightness_model.core.regional import evaluate
             radiance = evaluate(cached["pixels"], (latitude, longitude), observer_angles, moon_angles,
                                 build_environment_config(feature_environment), cached["dem"], radius_km,
-                                feature_environment)
+                                feature_environment, cached.setdefault("zenithColumns", {}))
         else:
             radiance = run_pipeline(
                 observer_coordinates=(latitude, longitude), observer_angles=observer_angles,

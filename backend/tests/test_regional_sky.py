@@ -1,5 +1,6 @@
 """Synthetic geometry only. No observing logs or online data needed."""
 import unittest
+from unittest.mock import patch
 from dataclasses import replace
 import numpy as np
 from affine import Affine
@@ -59,6 +60,50 @@ class RegionalSkyTests(unittest.TestCase):
         self.assertEqual(self.value(90,0,s),self.value(90,300,s))
         self.assertAlmostEqual(self.value(89.999,210,s)/self.value(90,0,s),1.,places=3)
         self.assertTrue(np.isfinite(self.value(.01,0,s)))
+
+    def test_zenith_does_not_depend_on_angular_emission(self):
+        baseline = self.value(90,0)
+        north = self.value(15,0)
+        with patch.object(reg,"regional_config",lambda c: replace(c,Q=.28,q=.02,g=.6)):
+            self.assertEqual(baseline,self.value(90,240))
+            self.assertNotEqual(north,self.value(15,0))
+
+    def test_angular_excess_and_dark_directions(self):
+        for level in (3.,5.,11.):
+            self.assertEqual(reg.add_angular_excess(level,2.,2.),level)
+            self.assertEqual(reg.add_angular_excess(level,2.,6.)-level,4.)
+        self.assertEqual(reg.add_angular_excess(1.,3.,0.),0.)
+        self.assertEqual(reg.add_angular_excess(1.,3.,3.),1.)
+        self.assertEqual(reg.add_angular_excess(2.,0.,4.),6.)
+        self.assertEqual(reg.add_angular_excess(0.,0.,0.),0.)
+
+    def test_local_zenith_calibration_tapers_to_original_prior(self):
+        from app.services.sky_brightness_model.core.directional import CENTER,RADIUS_M
+        def config(r):
+            return reg.zenith_config(self.cfg,(CENTER[0]+r*RADIUS_M/111200.,CENTER[1]))
+        self.assertAlmostEqual(config(0).q,.35)
+        self.assertAlmostEqual(config(1.5).q,(.35+self.cfg.q)/2.)
+        for boundary in (1.,2.):
+            self.assertAlmostEqual(config(boundary-1e-6).q,config(boundary+1e-6).q,places=8)
+        self.assertIs(reg.zenith_config(self.cfg,self.site),self.cfg)
+
+    def test_column_cache_is_bounded_and_reacts_to_weather(self):
+        cache={}
+        def calc(cfg,z,az,store):
+            return reg.evaluate(self.src,self.site,(z,az),(108.,123.),cfg,self.dem,12.,{},store)
+        base=replace(self.cfg,cloud_fraction=.5)
+        with patch.object(reg,"artificial",wraps=reg.artificial) as run:
+            calc(base,0.,0.,cache)
+            self.assertEqual(run.call_count,2)
+            calc(base,20.,180.,cache)
+            self.assertEqual(run.call_count,6)
+            calc(base,40.,30.,cache)
+            self.assertEqual(run.call_count,8)
+        for cfg in [replace(base,aod=.09),replace(base,cloud_base_h=.9),
+                    replace(base,cloud_fraction=.8),base]:
+            for z in (0.,.001,45.,89.):
+                self.assertEqual(calc(cfg,z,340.,cache),calc(cfg,z,340.,None))
+            self.assertEqual(len(cache),2)
 
     def test_validate_ensemble_before_interpolation(self):
         data={"time":["2026-01-20 18:00","2026-01-20 21:00"],"cloud":[[20,40],[-1,60],[0,0]]}
