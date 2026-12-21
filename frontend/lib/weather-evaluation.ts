@@ -1,5 +1,5 @@
 import { getFallbackSkyBrightness, type SkyBrightnessDirection } from "@/components/SkyViewer/difficulty";
-import { isObject, modelResponses, type JsonObject, type WeatherSnapshot } from "./meteoblue";
+import { isObject, modelResponses, WEATHER_HISTORY_DAYS, type JsonObject, type WeatherSnapshot } from "./meteoblue";
 import type { getLunarContext } from "@/components/SkyViewer/coordinates";
 
 function parseTime(value: unknown): number {
@@ -9,6 +9,19 @@ function parseTime(value: unknown): number {
   return Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : `${iso}+09:00`);
 }
 
+export function historyState(time: Date, values: {aod:number|null; cloudCover:number|null} | null, now = Date.now()) {
+  // Query days are Korean calendar dates, not a rolling 96-hour interval.
+  const day = (ms:number) => Math.floor((ms + 9 * 3600000) / 86400000);
+  const past = Math.floor(time.getTime()/60000) < Math.floor(now/60000);
+  const outside = day(time.getTime()) < day(now) - WEATHER_HISTORY_DAYS;
+  const hasAod = values?.aod != null, hasCloud = values?.cloudCover != null;
+  const source = hasAod && hasCloud ? "저장 기상 자료 사용" :
+    hasAod || hasCloud ? "저장 기상 자료 일부 사용" : "저장 기상 자료 없음";
+  const message = outside ? "이 앱에서는 " + WEATHER_HISTORY_DAYS + "일보다 오래된 과거 기상을 API로 불러올 수 없어요. " + source + "." :
+    past && (!hasAod || !hasCloud) ? "선택한 과거 시각의 " + source + ". 누락된 항목은 가정값을 사용합니다." : "";
+  return {outside, message, source, past};
+}
+
 function interpolate(block: JsonObject | null, variable: string, target: number): number | null {
   if (!block || !Array.isArray(block.time) || !Array.isArray(block[variable])) return null;
   const times = block.time.map(parseTime);
@@ -16,7 +29,10 @@ function interpolate(block: JsonObject | null, variable: string, target: number)
   if (target < times[0] || target > times[times.length - 1]) return null;
   const valueAt = (i: number) => {
     const value = values[i];
-    return typeof value === "number" && Number.isFinite(value) && value > -900 ? value : null;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+    if ((variable === "aod550" && value > 5) || (variable === "totalcloudcover" && value > 100) ||
+        (variable === "convectivecloudbase_pressure" && (value <= 0 || value > 1100))) return null;
+    return value;
   };
   for (let i = 0; i < times.length; i++) {
     if (target === times[i]) return valueAt(i);

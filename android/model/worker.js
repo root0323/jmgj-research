@@ -12,6 +12,7 @@ async function init() {
     py.FS.mkdir('/research');
     py.FS.writeFile('/model.zip', new Uint8Array(await (await fetch('/mobile-model/model.zip')).arrayBuffer()));
     await py.runPythonAsync("import zipfile, sys\nzipfile.ZipFile('/model.zip').extractall('/research')\nsys.path.insert(0, '/research/backend/src')\nimport mobile");
+    py.FS.unlink('/model.zip');
     return py;
   })().catch(error => { runtime = null; throw error; });
   return runtime;

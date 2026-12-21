@@ -32,6 +32,22 @@ const missing: Record<string,string> = {
   timeout: "계산 시간 초과",
 };
 
+// Keep the native bridge payload independent of unrelated weather packages.
+export function skyResponses(snapshot: WeatherSnapshot) {
+  const responses = modelResponses(snapshot);
+  const result: Record<string,unknown> = {};
+  for (const [key,field] of [["p2","aod550"],["p3","totalcloudcover"],["p4","convectivecloudbase_pressure"]]) {
+    const raw = responses[key] as Record<string, Record<string,unknown>>;
+    for (const name of ["gfsensemble_1h","data_1h","data_3h"]) {
+      const block = raw?.[name];
+      if (!block || !Array.isArray(block.time) || !Array.isArray(block[field])) continue;
+      result[key] = { [name]: { time:block.time, [field]:block[field] } };
+      break;
+    }
+  }
+  return result;
+}
+
 export async function readDirectionalSky(
   location: WeatherLocation, time: Date, direction: SkyBrightnessDirection,
   weather: WeatherSnapshot | null, moon: ReturnType<typeof getLunarContext>,
@@ -46,7 +62,7 @@ export async function readDirectionalSky(
       method: "POST", headers: { "Content-Type": "application/json", "X-AstroSky-Directional": "1" }, signal,
       body: JSON.stringify({
         location, datetime: time.toISOString(), altitude: direction.altitude,
-        azimuth: direction.azimuth, responses: weather ? modelResponses(weather) : {},
+        azimuth: direction.azimuth, responses: weather ? skyResponses(weather) : {},
         astronomy: moon, ...(refine ? { refine: true } : {}),
       }),
     });
@@ -59,6 +75,8 @@ export async function readDirectionalSky(
     if (env?.assumedClear) parts.push("맑은 하늘 기준");
     if (env?.assumedAod) parts.push("AOD 0.30 가정");
     if (env?.assumedCloudBase) parts.push("구름 높이 2 km 가정");
+    else if (env?.cloudBaseAtSite) parts.push("관측지 부근 낮은 구름 · 높이 하한 0.1 km 적용");
+    else if (Number.isFinite(env?.cloudBaseAboveSiteKm)) parts.push("관측지 위 구름 높이 " + env.cloudBaseAboveSiteKm.toFixed(2) + " km");
     return { sqm: data.sqm, source: parts.join(" · "), canRefine: data.canRefine === true };
   } catch {
     return failed("calculation");

@@ -277,8 +277,9 @@ def fetch_black_marble_dem_sqm(
     min_pixels = min(max_pixels, get_int_env("SKY_BRIGHTNESS_MIN_PIXELS", 50))
     keep_fraction = clamp(get_float_env("SKY_BRIGHTNESS_KEEP_RADIANCE_FRACTION", 0.99), 0.0, 1.0)
     regional = not (feature_environment or {}).get("directional")
+    app_grid = regional and (feature_environment or {}).get("regionalGrid") is True
     fingerprints = [(str(p), p.stat().st_size, p.stat().st_mtime_ns) for p in [*h5_paths, dem_path]]
-    cache_key = f"{fingerprints}|{latitude:.6f}|{longitude:.6f}|{radius_km}|{max_pixels}|{min_pixels}|{keep_fraction}|{regional}"
+    cache_key = f"{fingerprints}|{latitude:.6f}|{longitude:.6f}|{radius_km}|{max_pixels}|{min_pixels}|{keep_fraction}|{regional}|{app_grid}"
     cached = BLACK_MARBLE_GEOMETRY_CACHE.get(cache_key)
 
     if cached is None:
@@ -303,25 +304,25 @@ def fetch_black_marble_dem_sqm(
                 if np.ma.getmaskarray(terrain).any() or not np.isfinite(terrain).all() or (terrain < -500).any():
                     return None
                 dem_data = (np.asarray(terrain), src.window_transform(window))
-                if regional:
-                    from app.services.sky_brightness_model.core.calculator import regional_sources
-                    raw_pixels = regional_sources(raw_pixels, (latitude, longitude), radius_km, max_pixels)
-                prepared_pixels = prepare_pixel_geometry(
-                    raw_pixels,
-                    (latitude, longitude),
-                    max_radius_km=radius_km,
-                    dem_data=dem_data,
-                    keep_radiance_fraction=1.0 if regional else keep_fraction,
-                    min_pixels=min_pixels,
-                    max_pixels=max_pixels,
-                )
+                if app_grid:
+                    from app.services.sky_brightness_model.core.regional import prepare
+                    prepared_pixels = prepare(raw_pixels, (latitude,longitude),radius_km,max_pixels,dem_data)
+                else:
+                    if regional:
+                        from app.services.sky_brightness_model.core.calculator import regional_sources
+                        raw_pixels = regional_sources(raw_pixels, (latitude, longitude), radius_km, max_pixels)
+                    prepared_pixels = prepare_pixel_geometry(
+                        raw_pixels, (latitude, longitude), max_radius_km=radius_km,
+                        dem_data=dem_data, keep_radiance_fraction=1.0 if regional else keep_fraction,
+                        min_pixels=min_pixels, max_pixels=max_pixels,
+                    )
         except Exception:
             return None
 
-        if not prepared_pixels:
+        if prepared_pixels is None or len(prepared_pixels) == 0:
             return None
 
-        cached = {"pixels": prepared_pixels, "pixelCount": len(prepared_pixels), "dem": dem_data}
+        cached = {"site": f"{latitude:.6f},{longitude:.6f}", "pixels": prepared_pixels, "pixelCount": len(prepared_pixels), "dem": dem_data}
         if len(BLACK_MARBLE_GEOMETRY_CACHE) >= 4:
             BLACK_MARBLE_GEOMETRY_CACHE.pop(next(iter(BLACK_MARBLE_GEOMETRY_CACHE)))
         BLACK_MARBLE_GEOMETRY_CACHE[cache_key] = cached
@@ -342,15 +343,18 @@ def fetch_black_marble_dem_sqm(
                 "blackMarbleYear": region.get("year") if region else None}
 
     try:
-        radiance = run_pipeline(
-            observer_coordinates=(latitude, longitude),
-            observer_angles=observer_angles,
-            moon_angles=moon_angles,
-            pixel_data=cached["pixels"],
-            config=build_environment_config(feature_environment),
-            dem_data=cached["dem"],
-            max_radius_km=radius_km,
-        )
+        if app_grid:
+            from app.services.sky_brightness_model.core.regional import evaluate
+            radiance = evaluate(cached["pixels"], (latitude, longitude), observer_angles, moon_angles,
+                                build_environment_config(feature_environment), cached["dem"], radius_km,
+                                feature_environment)
+        else:
+            radiance = run_pipeline(
+                observer_coordinates=(latitude, longitude), observer_angles=observer_angles,
+                moon_angles=moon_angles, pixel_data=cached["pixels"],
+                config=build_environment_config(feature_environment),
+                dem_data=cached["dem"], max_radius_km=radius_km,
+            )
     except Exception:
         return None
 
@@ -759,6 +763,27 @@ def evaluate_cached_weather(payload: CachedWeatherRequest):
     }
 
 
+def weather_input(block, variable, target, limit):
+    """Validate interpolation endpoints independently, before averaging members."""
+    try:
+        i, j, w = get_interp_indices(block,target)
+        series = block[variable]
+        if not isinstance(series,list) or not series:
+            return None
+        rows = series if isinstance(series[0],list) else [series]
+        valid = []
+        for row in rows:
+            if not isinstance(row,list) or len(row) <= max(i,j):
+                continue
+            a,b = finite_number(row[i]),finite_number(row[j])
+            if a is None or b is None or not (0 <= a <= limit and 0 <= b <= limit):
+                continue
+            valid.append(a*(1.-w)+b*w)
+        return math.fsum(valid)/len(valid) if valid else None
+    except (KeyError,IndexError,OverflowError,TypeError,ValueError):
+        return None
+
+
 class DirectionalRequest(CachedWeatherRequest):
     refine: bool = False
 
@@ -778,7 +803,7 @@ def evaluate_mobile_sky(payload: CachedWeatherRequest, refine=False):
     loc = payload.location
     lat, lon = loc.latitude, loc.longitude
     alt, az = payload.altitude, payload.azimuth
-    if alt is None or az is None:
+    if alt is None or (az is None and alt != 90):
         return unavailable("direction")
     if alt <= 0:
         return unavailable("horizon")
@@ -797,8 +822,8 @@ def evaluate_mobile_sky(payload: CachedWeatherRequest, refine=False):
     def block(name):
         return cached_block(payload.responses.get(name, {}))
 
-    aod = cached_value(block("p2"), "aod550", target)
-    percent = cached_value(block("p3"), "totalcloudcover", target)
+    aod = weather_input(block("p2"), "aod550", target, 5.)
+    percent = weather_input(block("p3"), "totalcloudcover", target, 100.)
     measured_cloud = percent is not None and 0 <= percent <= 100
     available_aod = aod is not None and 0 <= aod <= 5
     fraction = percent / 100 if measured_cloud else 0.
@@ -813,6 +838,7 @@ def evaluate_mobile_sky(payload: CachedWeatherRequest, refine=False):
            "assumedAod": not available_aod}
     calibrated = (measured_cloud and available_aod and
                   sky.applicable(lat,lon,alt,az,instant,aod,fraction) is not None)
+    env["regionalGrid"] = True
     if refine and calibrated:
         env["directional"] = (sun, base, assumed)
     try:
@@ -829,5 +855,6 @@ def evaluate_mobile_sky(payload: CachedWeatherRequest, refine=False):
     if not math.isfinite(sqm):
         return unavailable("calculation")
     env.pop("directional", None)
+    env.pop("regionalGrid", None)
     return {**result, "sqm": round(clamp(sqm, 8., 23.), 3), "environment": env,
             "assetsReady": True, "canRefine": calibrated and not refine}

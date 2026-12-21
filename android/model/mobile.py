@@ -78,6 +78,10 @@ def prepare(latitude, longitude):
         oldest = next(iter(REGIONS))
         REGIONS.pop(oldest)
         evicted.append(oldest)
+        cache = difficulty.BLACK_MARBLE_GEOMETRY_CACHE
+        for cache_key, entry in list(cache.items()):
+            if entry.get("site") == oldest:
+                cache.pop(cache_key, None)
     used = {path for region in REGIONS.values() for path in [region['dem'], *region['blackMarble']]}
     for file in ROOT.iterdir():
         if file.suffix in ('.tif', '.h5') and str(file) not in used:

@@ -205,15 +205,15 @@ def scattering_source(field,coefficients,kernels,channel_transitions=None):
 @dataclass
 class TransportSolution:
     radiance: np.ndarray
-    unscattered: np.ndarray
-    first_order: np.ndarray
+    unscattered: np.ndarray | None
+    first_order: np.ndarray | None
     diagnostics: dict
 
 
 def solve_transport(extinction, scattering_coefficients, kernels,
                     x_edges,y_edges,z_edges,directions,weights,bottom,top,
                     external_first_source=None,ground_albedo=.15,
-                    tolerance=.003,max_orders=512,require_convergence=True,channel_transitions=None):
+                    tolerance=.003,max_orders=512,require_convergence=True,channel_transitions=None,keep_orders=True):
     """Sum actual directional scattering orders instead of a fitted multiplier.
 
     The geometric tail estimate is an observed convergence diagnostic, not the
@@ -244,7 +244,10 @@ def solve_transport(extinction, scattering_coefficients, kernels,
     # Avoid millions of Python cell loops there by using identical wavefronts.
     sweep=transport_sweep_numpy if getattr(transport_sweep,'py_func',None) is transport_sweep else transport_sweep
     direct=sweep(zero,beta,*widths,directions,bottom,top)
+    del zero
     previous=direct;total=direct.copy();first=None
+    if not keep_orders:
+        direct=None
     external=np.zeros(shape) if external_first_source is None else np.asarray(external_first_source,dtype=float)
     if external.shape!=shape or np.any(external<0) or not np.isfinite(external).all():
         raise ValueError('Invalid external beam scattering source')
@@ -260,7 +263,8 @@ def solve_transport(extinction, scattering_coefficients, kernels,
         irradiance=np.einsum('yidc,d->yic',previous[0],horizontal_weights)
         reflected=np.repeat((ground_albedo/np.pi*irradiance)[:,:,None,:],nd,axis=2)
         next_field=sweep(source,beta,*widths,directions,reflected,blank)
-        if order==1:
+        del source
+        if order==1 and keep_orders:
             first=next_field.copy()
         total+=next_field
         norms=np.sum(next_field*measure,axis=(0,1,2,3))

@@ -1,4 +1,5 @@
 /** Prices are per package, not per HTTP request. Actual response headers take priority. */
+export const WEATHER_HISTORY_DAYS = 4;
 export const WEATHER_PLANS = {
   research: {
     label: "연구 당시 구성 · 시상 포함",

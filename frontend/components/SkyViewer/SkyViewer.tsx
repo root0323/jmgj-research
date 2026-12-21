@@ -51,7 +51,7 @@ import { SkyViewerControls } from "./SkyViewerControls";
 import { PersonalWeatherPanel } from "./PersonalWeatherPanel";
 import { usePersonalWeather } from "./usePersonalWeather";
 import { readObserver, saveObserver } from "@/lib/personal-settings";
-import { weatherAt } from "@/lib/weather-evaluation";
+import { historyState, weatherAt } from "@/lib/weather-evaluation";
 import { stableSkyDirection, readDirectionalSky, type SkyReading } from "@/lib/directional-sky";
 import { getLunarContext } from "./coordinates";
 import { useAutomaticSeeing } from "./useAutomaticSeeing";
@@ -463,7 +463,7 @@ function CalculationInfoPanel({
   const skyBrightnessLabel = "\uC0AC\uC6A9\uB41C \uD558\uB298 \uBC1D\uAE30";
   const visibleFields = fields.filter(([label]) =>
     [
-      skyBrightnessLabel, "자료", "계산 시각", "계산 방향",
+      skyBrightnessLabel, "자료", "계산 시각", "계산 방향", "과거 기상",
       "\uB9DD\uC6D0\uACBD \uD55C\uACC4 \uB4F1\uAE09",
       "\uC2DC\uC0C1",
     ].includes(label)
@@ -705,8 +705,10 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
   const [reading, setReading] = useState<(SkyReading & { request: typeof skyRequest }) | null>(null);
   const activeSky = reading?.request === skyRequest ? reading : null;
   const skyBrightness = activeSky?.sqm ?? null;
-  const seeingArcsec = useMemo(() => skyRequest.weather
-    ? weatherAt(skyRequest.weather, skyRequest.time).seeingArcsec : null, [skyRequest]);
+  const currentWeather = useMemo(() => skyRequest.weather
+    ? weatherAt(skyRequest.weather, skyRequest.time) : null, [skyRequest.weather, skyRequest.time]);
+  const seeingArcsec = currentWeather?.seeingArcsec ?? null;
+  const weatherHistory = historyState(skyRequest.time, currentWeather);
   const hasDirection = skyRequest.direction?.altitude != null && skyRequest.direction.azimuth != null;
   const aboveHorizon = hasDirection && (skyRequest.direction?.altitude ?? 0) > 0;
   const isSkyBrightnessLoading = aboveHorizon && !activeSky && terrain.state !== "error";
@@ -1259,6 +1261,7 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     if (!direction || !engineReady || !aboveHorizon || !terrainKey) return;
     const controller = new AbortController();
     const { signal } = controller;
+    let refineTimer: number | undefined;
     const timer = window.setTimeout(async () => {
       const moon = engineRef.current ? getLunarContext(engineRef.current, time, site) : null;
       const first = await readDirectionalSky(site, time, direction, weather, moon, signal);
@@ -1268,15 +1271,35 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
         setReading({ ...first, request: skyRequest });
         return;
       }
-      setReading({ ...first, source: first.source + " · 지역 보정 중", request: skyRequest });
-      const precise = await readDirectionalSky(site, time, direction, weather, moon, signal, true);
-      if (!signal.aborted) setReading({ ...(precise.sqm == null ? first : precise), request: skyRequest });
+      setReading({ ...first, request: skyRequest });
+      // Let moving targets settle before starting the costly second pass.
+      const refine = async () => {
+        if (signal.aborted || document.hidden) return;
+        document.removeEventListener("visibilitychange", refine);
+        setReading({ ...first, source: first.source + " · 지역 보정 중", request: skyRequest });
+        const precise = await readDirectionalSky(site, time, direction, weather, moon, signal, true);
+        if (!signal.aborted) setReading({ ...(precise.sqm == null ? first : precise), request: skyRequest });
+      };
+      refineTimer = window.setTimeout(() => {
+        if (document.hidden) {
+          document.addEventListener("visibilitychange", refine);
+          signal.addEventListener("abort", () => document.removeEventListener("visibilitychange", refine), {once:true});
+        } else void refine();
+      }, 700);
     }, 180);
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(refineTimer);
       controller.abort();
     };
   }, [skyRequest, aboveHorizon, skyRetry]);
+
+  useEffect(() => {
+    if (!mobile) return;
+    const flags = document.documentElement.dataset;
+    flags.skyIdle = !compassFollowing && (isTimePaused || timeSpeedIndex === 0) ? "1" : "0";
+    return () => { delete flags.skyIdle; };
+  }, [mobile, compassFollowing, isTimePaused, timeSpeedIndex]);
 
   const applyObservationTime = useCallback((value: string | Date) => {
     const engine = engineRef.current;
@@ -1653,6 +1676,7 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
               isSkyBrightnessLoading ? "계산 중" : "계산값 없음"];
           }),
           ["자료", weatherModelSource],
+          ...(weatherHistory.message ? [["과거 기상", (weatherHistory.outside ? "API 조회 범위 밖 · " : "") + weatherHistory.source] as [string,string]] : []),
           ["계산 시각", formatDisplayDateTime(skyBrightnessTimeKey).slice(0,-3)],
           ["계산 방향", !hasDirection ? "해당 없음" :
             skyBrightnessDirection?.altitude === 90 ? "천정 · 고도 90°" :

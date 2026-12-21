@@ -227,9 +227,7 @@ def build_scene(settings,cloudy,pixels):
     solution=solve_transport(beta,coefficients,kernels,x,y,z,directions,weights,bottom,top,
                              external_first_source=beam_source,ground_albedo=settings.ground_albedo,
                              tolerance=settings.tolerance,max_orders=settings.max_orders,
-                             channel_transitions={2:((0,3),)})
-    # Only the converged field and diagnostics are sampled by Android.
-    solution.unscattered = solution.first_order = None
+                             channel_transitions={2:((0,3),)},keep_orders=False)
     return SkyScene(settings,cloudy,(x,y,z),(xc,yc,zc),directions,weights,kernels,solution,norms)
 
 

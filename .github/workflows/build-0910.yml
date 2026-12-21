@@ -1,0 +1,103 @@
+name: Build AstroSky Windows and PWA 0.9.10
+on:
+  push:
+    branches: [codex/release-0.9.10]
+    paths: ['.github/workflows/build-0910.yml', 'frontend/**', 'backend/src/**', 'desktop/**', 'android/web/**', 'android/model/**', 'pwa/**']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      PYTHONUTF8: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies from the application lockfiles
+        run: |
+          python -m pip install --disable-pip-version-check -r backend/src/app/requirements.txt -r desktop/requirements-build.txt
+          if ($LASTEXITCODE) {exit 1}
+          npm ci --prefix frontend --no-fund --no-audit
+          if ($LASTEXITCODE) {exit 1}
+          npm ci --prefix desktop --no-fund --no-audit
+          if ($LASTEXITCODE) {exit 1}
+      - name: Reuse only verified public runtime dependencies and catalogue
+        shell: python
+        run: |
+          import urllib.request as http,zipfile,hashlib,io,pathlib
+          P=pathlib.Path
+          b=http.urlopen('https://github.com/root0323/jmgj-research/releases/download/v0.9.9/AstroSky-0.9.9-Android.apk', timeout=90).read()
+          assert hashlib.sha256(b).hexdigest()=='d91207cea281b78673525406cd661537e55f813b960ee1567fd1536544fee074'
+          with zipfile.ZipFile(io.BytesIO(b)) as z:
+              for name in z.namelist():
+                  path=name.removeprefix('assets/web/')
+                  if path==name: continue
+                  assert '..' not in path and not path.startswith('/')
+                  if path.startswith(('background-model/','stellarium/skydata/stars/')):
+                      target=P('frontend/public')/path
+                  elif path.startswith('mobile-model/pyodide/') or path=='mobile-model/geotiff.js':
+                      target=P('android/build')/path
+                  else: continue
+                  target.parent.mkdir(parents=True,exist_ok=True)
+                  target.write_bytes(z.read(name))
+              with zipfile.ZipFile(io.BytesIO(z.read('assets/web/mobile-model/model.zip'))) as model:
+                  data=model.read('catalogue.json')
+                  assert hashlib.sha256(data).hexdigest()=='f44bfe74a6961dca6fcf9dd76eaf5521a24287ac404821fdac6b7540dcc069b2'
+                  P('android/build/mobile-model/catalogue.json').write_bytes(data)
+                  P('android/build/index.json').write_bytes(data)
+      - name: Run unit tests and build offline PWA
+        run: |
+          $env:PYTHONPATH="$PWD/backend/src"
+          python -m unittest discover -s backend/tests
+          if ($LASTEXITCODE) {exit 1}
+          node --test desktop/tests/*.test.cjs android/tests/*.test.cjs pwa/tests/*.test.mjs
+          if ($LASTEXITCODE) {exit 1}
+          npm --prefix frontend test
+          if ($LASTEXITCODE) {exit 1}
+          node frontend/node_modules/vitest/vitest.mjs run --config pwa/vitest.config.mts
+          if ($LASTEXITCODE) {exit 1}
+          node pwa/scripts/build.cjs
+          if ($LASTEXITCODE) {exit 1}
+          node android/tests/zenith.cjs
+          if ($LASTEXITCODE) {exit 1}
+          New-Item -ItemType Directory -Path out | Out-Null
+          python -m zipfile -c out/AstroSky-0.9.10-PWA.zip pwa/build pwa/server pwa/wrangler.jsonc pwa/README.md
+      - name: Build fresh Python and Next servers and x64 installer
+        run: |
+          $env:JMGJ_BUILD_PYTHON=(Get-Command python).Source
+          $env:JMGJ_BLACK_MARBLE_SOURCE="$PWD/android/build"
+          npm --prefix desktop run prepare:app
+          if ($LASTEXITCODE) {exit 1}
+          npm --prefix desktop run dist
+          if ($LASTEXITCODE) {exit 1}
+          Copy-Item desktop/dist/JMGJ-Research-0.9.10-Windows-x64-Setup.exe* out/
+          Copy-Item desktop/dist/latest.yml out/
+      - name: Run packaged Windows app in an isolated empty profile
+        run: |
+          $env:JMGJ_DESKTOP_PROFILE="$env:RUNNER_TEMP/diagnostics0910"
+          $app=Start-Process -FilePath "$PWD/desktop/dist/win-unpacked/AstroSky.exe" -ArgumentList "--diagnostics" -PassThru -WindowStyle Hidden
+          if (!$app.WaitForExit(150000)) {throw "Windows app startup timeout"}
+          Get-Content "$env:JMGJ_DESKTOP_PROFILE/startup.log"
+          $report=Get-Content "$env:JMGJ_DESKTOP_PROFILE/diagnostics.json" -Raw | ConvertFrom-Json
+          if ($app.ExitCode -ne 0 -or !$report.ready -or !$report.packaged -or $report.version -ne "0.9.10" -or !$report.updateFeedConfigured -or !$report.blackMarbleCatalogue -or $report.blackMarbleBundled -or $report.frontendDenied -ne 403 -or $report.backendDenied -ne 403) {throw "Packaged runtime validation failed"}
+          $log=Get-Content "$env:JMGJ_DESKTOP_PROFILE/startup.log" -Raw
+          if ($log -notmatch "backend exit 0" -or $log -notmatch "frontend exit 0") {throw "Server shutdown check failed"}
+          Get-FileHash -Path desktop/dist/win-unpacked/resources/backend/jmgj-backend.* | ForEach-Object {Write-Output "$($_.Hash) $($_.Path)"}
+          if ((Get-ChildItem out -File).Count -ne 4) {throw "Unexpected distribution output"}
+          Get-FileHash -Path out/* | ForEach-Object {Write-Output "$($_.Hash) $($_.Path)"}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-pwa-0910
+          path: out/*
+          if-no-files-found: error
+          retention-days: 4

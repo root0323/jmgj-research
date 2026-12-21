@@ -1,5 +1,5 @@
 import {
-  isObject, WEATHER_PLANS,
+  isObject, WEATHER_PLANS, WEATHER_HISTORY_DAYS,
   type PackageResult, type WeatherLocation, type WeatherPlan, type WeatherSnapshot,
 } from "./meteoblue";
 
@@ -47,7 +47,7 @@ async function fetchPackage(apiKey: string, location: WeatherLocation, name: str
   url.search = new URLSearchParams({
     apikey: apiKey, lat: String(location.latitude), lon: String(location.longitude),
     // The existing research parser expects Korean civil time for weather values.
-    tz: "Asia/Seoul", format: "json", history_days: "4", forecast_days: "7",
+    tz: "Asia/Seoul", format: "json", history_days: String(WEATHER_HISTORY_DAYS), forecast_days: "7",
   }).toString();
   let credits = 0;
   let creditSource: PackageResult["creditSource"] = "unknown";

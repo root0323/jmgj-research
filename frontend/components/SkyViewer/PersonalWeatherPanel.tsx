@@ -1,5 +1,5 @@
 import { isFresh, usageSummary, WEATHER_PLANS, type WeatherLocation } from "@/lib/meteoblue";
-import { weatherAt } from "@/lib/weather-evaluation";
+import { historyState, weatherAt } from "@/lib/weather-evaluation";
 import type { usePersonalWeather } from "./usePersonalWeather";
 import type { useAutomaticSeeing } from "./useAutomaticSeeing";
 import type { useAutomaticTerrain } from "./useAutomaticTerrain";
@@ -24,6 +24,7 @@ export function PersonalWeatherPanel({ weather, seeing, terrain, location, locat
   const [helpOpen, setHelpOpen] = useState(false);
   const usage = usageSummary(ledger, plan);
   const values = snapshot ? weatherAt(snapshot, observationTime) : null;
+  const history = historyState(observationTime, values);
   const modifyNumber = (field: "budget" | "usedBeforeApp", raw: string) => {
     const value = Number(raw);
     if (Number.isSafeInteger(value) && value >= 0) weather.updateLedger({ ...ledger, [field]: value, history: field === "usedBeforeApp" ? null : ledger.history });
@@ -56,8 +57,9 @@ export function PersonalWeatherPanel({ weather, seeing, terrain, location, locat
           {terrain.state === "error" && <button type="button" onClick={terrain.retry}>다시 시도</button>}
         </small>}
       </div>
-      <button className={styles.load} type="button" disabled={!connected || busy} onClick={() => void weather.load()}>
-        {busy ? "처리 중…" : snapshot && isFresh(snapshot) ? "저장 자료 불러오기 · 차감 없음" : "선택한 장소 불러오기"}
+      {history.message && <p role="status" className={styles.warning}>{history.message}</p>}
+      <button className={styles.load} type="button" disabled={!connected || busy || history.outside} onClick={() => { if (!history.outside) void weather.load(); }}>
+        {history.outside ? "과거 기상 API 조회 범위 밖" : busy ? "처리 중…" : snapshot && isFresh(snapshot) ? "저장 자료 불러오기 · 차감 없음" : "선택한 장소 불러오기"}
       </button>
       <p className={styles.help}>새 조회: 예상 {number(WEATHER_PLANS[plan].credits)} 크레딧 · 같은 장소의 24시간 이내 자료는 무료 재사용</p>
       <div className={styles.usage} aria-label="크레딧 사용량">
@@ -80,7 +82,7 @@ export function PersonalWeatherPanel({ weather, seeing, terrain, location, locat
           <div>AOD {values?.aod === null ? "자료 없음" : values?.aod.toFixed(3)}</div>
           {snapshot.results.filter((result) => result.error).map((result) => <small className={styles.warning} key={result.package}>{result.package}: {result.error}</small>)}
           <small>{modelSource}</small>
-          <button className={styles.secondary} type="button" disabled={busy || !connected} onClick={() => void weather.load(true)}>새 자료 요청 · 크레딧 사용</button>
+          <button className={styles.secondary} type="button" disabled={busy || !connected || history.outside} onClick={() => { if (!history.outside) void weather.load(true); }}>새 자료 요청 · 크레딧 사용</button>
         </div>
       )}
       {!snapshot && <p className={styles.help}>{modelSource}</p>}

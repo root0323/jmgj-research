@@ -3,9 +3,14 @@ const path = require('node:path');
 
 // Android-only adaptation of the bundled engine; keep the upstream file intact.
 const ORIGINAL = 'var render=function(timestamp){if(mouseDown)Module._core_on_mouse(0,1,mousePos.x,mousePos.y,mouseButtons);var canvas=Module.canvas;var dpr=window.devicePixelRatio||1;var rect=canvas.getBoundingClientRect();var displayWidth=rect.width;var displayHeight=rect.height;var sizeChanged=canvas.width!==displayWidth||canvas.height!==displayHeight;if(sizeChanged){canvas.width=displayWidth*dpr;canvas.height=displayHeight*dpr}Module._core_update();Module._core_render(displayWidth,displayHeight,dpr);window.requestAnimationFrame(render)};';
-const OPTIMIZED = `var lastAndroidRender=-Infinity;var render=function(timestamp){
+const OPTIMIZED = `var lastAndroidRender=-Infinity,lastAndroidInput=-Infinity;
+if(window.addEventListener)["pointerdown","pointermove","wheel","keydown","touchstart","touchmove"].forEach(function(type){
+  window.addEventListener(type,function(){lastAndroidInput=performance.now()},{passive:true,capture:true})
+});
+var render=function(timestamp){
 window.requestAnimationFrame(render);
-if(document.hidden||timestamp-lastAndroidRender<1000/30-0.5)return;
+var idle=!mouseDown&&document.documentElement&&document.documentElement.dataset.skyIdle==="1"&&timestamp-lastAndroidInput>3000;
+if(document.hidden||timestamp-lastAndroidRender<1000/(idle?15:30)-0.5)return;
 lastAndroidRender=timestamp;
 if(mouseDown)Module._core_on_mouse(0,1,mousePos.x,mousePos.y,mouseButtons);
 var canvas=Module.canvas;var dpr=window.devicePixelRatio||1;var rect=canvas.getBoundingClientRect();

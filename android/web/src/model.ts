@@ -4,6 +4,7 @@ import { validLocation } from '@/lib/meteoblue';
 type State = { enabled: true; state: string; message: string; dem?: boolean; blackMarble?: boolean };
 const states = new Map<string, State>();
 const retries = new Map<string, number>();
+let preparation: Promise<void> | null = null;
 let worker: Worker | null = null;
 let sequence = 0;
 const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
@@ -55,11 +56,12 @@ export function terrainState(location: unknown, retry = 0): State {
   const current = states.get(key); if (current) return current;
   if ([...states.values()].some(value => value.state === 'running')) return { enabled: true, state: 'waiting', message: '이전 장소의 자료를 저장한 뒤 준비합니다…' };
   const state: State = { enabled: true, state: 'running', message: '기기 내 계산·지역 자료 준비 중…' }; states.set(key, state);
-  call('prepare', { ...location, key }).then(value => {
-    for (const old of (value as { evicted?: string[] }).evicted ?? []) states.delete(old);
+  preparation = call('prepare', { ...location, key }).then(value => {
+    for (const old of (value as { evicted?: string[] }).evicted ?? []) { states.delete(old); retries.delete(old); }
     states.set(key, { enabled: true, state: 'ready', message: '지형·야간광 자료 준비됨', dem: true, blackMarble: true });
   })
-    .catch(e => states.set(key, { enabled: true, state: 'error', message: e.message }));
+    .catch(e => { states.set(key, { enabled: true, state: 'error', message: e.message }); })
+    .finally(() => { preparation = null; });
   return state;
 }
 // Keep only one active calculation. Superseded directions never enter the worker queue.
@@ -72,7 +74,13 @@ export function evaluateModel(payload: unknown, signal?: AbortSignal) {
     const location = (payload as {location?: unknown})?.location;
     if (validLocation(location)) {
       const key = location.latitude.toFixed(6) + ',' + location.longitude.toFixed(6);
+      // Terrain restore/download has a separate deadline. Never spend the
+      // evaluation budget waiting for the mosaic or start an obsolete ray.
+      if (preparation) await preparation;
+      if (signal?.aborted) throw signal.reason;
       if (!states.has(key)) terrainState(location);
+      if (preparation) await preparation;
+      if (signal?.aborted) throw signal.reason;
       if (states.get(key)?.state === 'error') throw Error('지형·야간광 준비 실패');
     }
     const value = await call('evaluate', payload);

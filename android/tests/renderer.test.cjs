@@ -25,3 +25,19 @@ test('Android clamps gesture zoom before any render, including native update ove
   const context={Module:{core,canvas:{width:300,height:200,getBoundingClientRect:()=>({width:300,height:200})},_core_update(){core.fov=4;},zoomTo(v,t){assert.equal(t,0);core.fov=v;},_core_render(){assert.equal(core.fov,max);frames++;}},mouseDown:false,document:{hidden:false},window:{devicePixelRatio:1,requestAnimationFrame(){}}};
   vm.createContext(context);vm.runInContext(OPTIMIZED,context);context.render(0);context.render(40);assert.equal(frames,2);
 });
+
+test('idle sky renders at 15 fps and wakes on gestures, speed or compass tracking',()=>{
+  let frames=0,now=0;
+  const listeners={},dataset={skyIdle:'1'};
+  const canvas={getBoundingClientRect:()=>({width:700,height:500})};
+  const context={Module:{canvas,_core_update(){},_core_render(){frames++;}},mouseDown:false,
+    performance:{now:()=>now},document:{hidden:false,documentElement:{dataset}},
+    window:{requestAnimationFrame(){},addEventListener(k,f){listeners[k]=f;}}};
+  vm.createContext(context);vm.runInContext(OPTIMIZED,context);
+  const second=()=>{frames=0; for(let i=0;i<120;i++) {context.render(now);now+=1000/120;} return frames;};
+  assert.equal(second(),15);
+  listeners.pointerdown();assert.equal(second(),30);
+  now+=4000;assert.equal(second(),15);
+  dataset.skyIdle='0';assert.equal(second(),30);
+  context.document.hidden=true;assert.equal(second(),0);
+});
