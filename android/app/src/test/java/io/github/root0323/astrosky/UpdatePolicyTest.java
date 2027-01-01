@@ -5,6 +5,7 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 public class UpdatePolicyTest {
     @Test public void versionOrderingAndStableReleases() throws Exception {
+        assertEquals(10000, UpdatePolicy.versionCode("1.0.0"));
         assertEquals(801, UpdatePolicy.versionCode("0.8.1"));
         assertTrue(UpdatePolicy.versionCode("0.10.0") > UpdatePolicy.versionCode("0.9.99"));
         for (String invalid : new String[]{"0.8.1-beta", "../0.8.1", "0.100.0", "2147483648.1.1"}) {
