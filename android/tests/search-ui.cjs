@@ -26,7 +26,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await js("document.querySelector('[aria-label=\"관측 패널 열기\"]')?.click()");
  await delay(800);log(await js("document.body.innerText.slice(0,220)"));
  for(let i=0;i<50;i++){if(await js("!!document.querySelector('[aria-label=\"천체 검색\"]') && !document.querySelector('form button[type=submit]')?.disabled"))break;await delay(300);}
- const cases=[['캘리포니아 성운','NGC1499'],['California Nebula','NGC1499'],['장미성운','NGC2238'],['Rosette Nebula','NGC2238'],['Caldwell 49','NGC2238'],['NGC 2244','NGC2244'],['NGC 7840','NGC7840'],['IC 5386','IC5386'],['M1','M1 ·'],['NGC 1976','M42'],['말머리성운','B33'],['IC2118','NGC1909'],['IC 1064','위치 자료'],['북극성','Polaris'],['M 31','M31'],['NGC 1499','NGC1499']];
+ const cases=[['캘리포니아 성운','NGC1499'],['California Nebula','NGC1499'],['장미성운','NGC2238'],['Rosette Nebula','NGC2238'],['Caldwell 49','NGC2238'],['NGC 2244','NGC2244'],['NGC 7840','NGC7840'],['IC 5386','IC5386'],['M1','M1 ·'],['NGC 1976','M42'],['말머리성운','B33'],['IC2118','NGC1909'],['IC 1064','위치 자료'],['북극성','Polaris'],['베가','Vega'],['Sirius','Sirius'],['시리우스','Sirius'],['메시에 42','M42'],['M 31','M31'],['NGC 1499','NGC1499']];
  let failures=0;
  for(const [i,[q,want]] of cases.entries()){
   await js(`{const el=document.querySelector('[aria-label="천체 검색"]');el.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(q)});el.dispatchEvent(new Event('input',{bubbles:true}));true}`);
@@ -41,7 +41,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   log(q,first.replaceAll('\n',' / '),value);
   if(q!=='IC 1064'&&!value.includes(want))failures++;
   if(q==='IC 1064'&&q!==value)failures++;
-  if(i===2||i===6||i===15){await delay(1000);log(await js("document.body.innerText.slice(-520)"));fs.writeFileSync('selected-'+i+'.png',await page.screenshot())}
+  if(i===2||i===6||i===19){await delay(1000);log(await js("document.body.innerText.slice(-520)"));fs.writeFileSync('selected-'+i+'.png',await page.screenshot())}
  }
  const issues=await js('window.issues');log({failures,issues});await browser.close();server.close();
  if(failures||issues.length)process.exit(1);

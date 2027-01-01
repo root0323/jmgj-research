@@ -860,7 +860,7 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
 
     const result = matchingDeepSkyNames(value).map(item => catalogueSuggestion(item, value));
     const compact = key.replace(/ /g, "");
-    const others = result[0]?.priority === 105 ? [] : searchSuggestionsRef.current.filter(item =>
+    const others = namedDeepSky(value) ? [] : searchSuggestionsRef.current.filter(item =>
       item.key.includes(key) || (item.key.includes(" ") && item.key.replace(/ /g, "").includes(compact))
     ).map(item => item.key === key ? { ...item, priority: 100 } : item);
     const directStar = catalogSearchRef.current.get(key) ??

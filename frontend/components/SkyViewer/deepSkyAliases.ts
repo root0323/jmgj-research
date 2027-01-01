@@ -21,8 +21,8 @@ export const commonNames: readonly (readonly string[])[] = [
   ["M 101", "바람개비 은하", "Pinwheel Galaxy"],
   ["M 104", "솜브레로 은하", "Sombrero Galaxy"],
 
-  ["NGC 1499", "캘리포니아 성운", "캘리포니아", "켈리포니아 성운", "칼리포니아 성운", "California", "California Nebula", "Sh2-220"],
-  ["NGC 2238", "장미 성운", "장미", "로제트 성운", "로젯 성운", "로제타 성운", "Rosette", "Rosette Nebula", "Rose Nebula", "Sh2-275"],
+  ["NGC 1499", "캘리포니아 성운", "캘리포니아", "켈리포니아 성운", "칼리포니아 성운", "California Nebula", "California", "Sh2-220"],
+  ["NGC 2238", "장미 성운", "장미", "로제트 성운", "로젯 성운", "로제타 성운", "Rosette Nebula", "Rosette", "Rose Nebula", "Sh2-275"],
   ["NGC 2237", "장미 성운 서쪽", "Rosette A", "Rosette Nebula West"],
   ["NGC 2246", "장미 성운 동쪽", "Rosette B", "Rosette Nebula East"],
   ["NGC 2239", "장미 성운 중심 성단", "장미 성단", "Rosette Cluster", "Satellite Cluster", "Rosette Nebula Cluster"],

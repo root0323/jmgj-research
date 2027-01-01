@@ -456,6 +456,11 @@ export function getPreferredStarDisplayName(names: string[], fallback: string) {
 }
 
 function getStarDisplayName(star: BrightStar) {
+  // HYG already puts proper names first. Choosing the next alias turns
+  // Polaris into "1alp Umi" in search results and after the user selects it.
+  if (koreanStars[star.name.toLowerCase()] || FEATURED_STAR_NAMES.has(normalizeSearchKey(star.name))) {
+    return star.name;
+  }
   return getPreferredStarDisplayName(star.names, star.name);
 }
 

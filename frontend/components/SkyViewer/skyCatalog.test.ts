@@ -34,3 +34,19 @@ it("keeps faint-star batches complete across zoom changes without duplicating st
   expect(add).toHaveBeenCalledTimes(710);
   expect(new Set(targets.map(item => item.obj.id)).size).toBe(710);
 });
+
+it("selects the same star for Korean, English and HIP identifiers and retains its proper name", async () => {
+  const star = { id: 11734, hr: 424, hip: 11767, hd: 8890, name: "Polaris",
+    names: ["Polaris", "1Alp UMi", "Alp UMi", "HIP 11767"], ra: 37.95, dec: 89.26, vmag: 1.98, spect: "F" };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ stars: [star] }) }));
+  const engine = {
+    createLayer: () => ({ v: 1, add: (obj: SweObj) => obj }),
+    createObj: () => ({ v: 2 }),
+  } as unknown as StellariumEngine;
+  const index = new Map<string, SweObj>();
+  const suggestions: SearchSuggestion[] = [];
+  await loadBrightStarCatalog(engine, index, suggestions, []);
+  expect(index.get("북극성")).toBe(index.get("hip 11767"));
+  expect(index.get("폴라리스")).toBe(index.get("polaris"));
+  expect(suggestions.find(item => item.key === "북극성")?.label).toBe("Polaris");
+});
