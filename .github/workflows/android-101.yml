@@ -1,0 +1,67 @@
+name: Test AstroSky 1.0.1 Android
+on:
+  push:
+    branches: [codex/release-1.0.1]
+    paths: ['android/app/**', '.github/workflows/android-101.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+      - name: Build and test the unsigned native module for offline assembly
+        working-directory: android
+        run: |
+          set -eu
+          test ! -e signing.properties
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease
+          cd app/build/outputs/apk/release
+          sha256sum app-release-unsigned.apk
+          unzip -tq app-release-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-101-unsigned-native
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 4
+  stage:
+    if: github.repository == 'root0323/jmgj-research'
+    needs: build
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Stage the unsigned public module for offline signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: root0323/jmgj-research
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" -R "$REPO" -n android-101-unsigned-native
+          python3 - <<'PY'
+          import json,base64,hashlib,zipfile,pathlib,subprocess
+          sha=lambda data:hashlib.sha256(data).hexdigest()
+          data={'android-native':pathlib.Path('app-release-unsigned.apk').read_bytes()}
+          assert zipfile.ZipFile('app-release-unsigned.apk').testzip() is None
+          # Store the exact public build inputs by their Git object ids, without updating any branch.
+          for name,value in data.items():
+              payload=json.dumps({'encoding':'base64','content':base64.b64encode(value).decode()})
+              oid=subprocess.check_output(['gh','api','repos/root0323/jmgj-research/git/blobs','--method','POST','--input','-','--jq','.sha'],input=payload.encode()).decode().strip()
+              assert oid==hashlib.sha1(b'blob '+str(len(value)).encode()+b'\0'+value).hexdigest()
+              print('Verified input',name,oid,sha(value),len(value))
+          PY
