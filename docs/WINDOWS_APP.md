@@ -1,5 +1,77 @@
 # Windows 앱 미리보기
 
+## 1.0.0 · 통합 검색과 딥스카이 호핑
+
+2027-01-01에 [빌드한 소스](https://github.com/root0323/jmgj-research/commit/01826f2ce09464fbab7fcff453313fe8a25f1f64)를 기준으로 Windows, Android, PWA의 검색과 성도 화면을 갱신했다. 하늘 밝기 모형과 사용자 설정, 관측지·기상·지형 자료의 저장 형식은 0.9.10과 같다.
+
+### 검색 자료와 동작
+
+- [OpenNGC](https://github.com/mattiaverga/OpenNGC/tree/d839b002484f4de9b3c3ead060df2bf12bc1e072)의 NGC.csv와 addendum.csv에서 좌표·영문 통칭·교차 식별자를 추출했다. Mattia Verga와 기여자의 자료를 재구성한 frontend/data/openngc-search.json은 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)을 적용한다. 저장소 루트에서 node frontend/scripts/prepare-search.mjs로 재생성할 수 있다. M102는 NASA의 허블 메시에 목록을 따라 NGC 5866으로 식별했다.
+- NGC 1~7840, IC 1~5386, 메시에 1~110, 콜드웰 1~109의 기본 번호 13,445개와 651개 중복 식별자를 확인했다. 중복 번호는 대표 항목에 연결하고, 같은 성운의 개별 부분은 따로 검색한다. 위치가 기록되지 않은 IC 1064, 1326, 1642, 2688, 2915, 3398, 5112는 위치 자료 없음으로 표시한다. 실재가 확인되지 않은 기록은 구분해 표시한다.
+- 장미 성운은 NGC 2238(C49)을 대표 위치로 삼았다. NGC 2237, NGC 2246, 중심 성단인 NGC 2239/2244(C50)도 찾을 수 있다. 캘리포니아 성운은 NGC 1499, LBN 756, Sh2-220과 연결했다. 성운·성단·은하 등 105개 항목에 한글 통칭을 등록하고 밝은 별 42개의 한글 이름을 기존 HYG 천체와 연결했다.
+
+### 별자리선 메뉴의 호핑 안내
+
+- 성운·성단·은하를 선택하고 호핑을 켜면 ICRF 좌표를 관측자 좌표와 화면 좌표로 바꿔 성도에 표시한다. 전체 경로, 구간 확대와 목표 보기를 제공한다. 방향은 천구의 북쪽을 기준으로 동쪽으로 잰 위치각이다.
+- HYG 목록에서 목표 주변 22° 이내의 실제 별만 사용한다. 출발별은 3.5등급 이내, 경유별은 5.5등급 이내이며 한 구간이 5° 이하인 경로를 최대 6구간까지 찾는다. 각거리, 등급과 단계 수를 고려한 추천 경로로 실제 시인성은 관측 환경에 따라 달라진다.
+- 경로가 없으면 “호핑법이 없습니다.”라고 표시한다. 지평선 아래에 있는 구간은 따로 알린다. 장미성운은 Alzirr → 15 Mon → 13 Mon → 장미성운 순으로 안내한다.
+
+### 검증과 배포 절차
+
+1. [Windows 및 PWA 검증](https://github.com/root0323/jmgj-research/actions/runs/53154210750)에서 Python 78개, Node 38개, 프런트엔드 162개, PWA 14개의 테스트와 Android 웹 타입 검사를 통과했다. 서버는 해당 커밋에서 새로 빌드했다.
+2. 독립 프로필에서 설치 파일에 포함된 AstroSky.exe를 --diagnostics로 실행한 뒤 1284 ms 만에 준비를 마쳤다. 인증 없는 요청이 두 서버에서 모두 403을 반환하고, 업데이트 피드와 야간광 자료 목록을 인식했으며 두 서버가 종료 코드 0으로 종료한 것을 확인했다.
+3. [Android 네이티브 빌드](https://github.com/root0323/jmgj-research/actions/runs/53151222161)의 versionCode는 10000이다. [Chrome 화면 시험](https://github.com/root0323/jmgj-research/actions/runs/53154612640)에서는 기기 연결을 모의하고 외부 네트워크를 차단한 상태에서 20개 검색어의 첫 결과와 클릭·Enter 선택, 좌표 없음 안내를 점검했다. 별자리선 메뉴에서 호핑을 켜고 캘리포니아성운과 장미성운 경로, 3개 구간 이동, 전체 보기, 도착과 종료, 북극성 선택 시 경로 없음 문구를 확인했다. 실제 기기에서의 설치와 센서 시험은 포함하지 않는다.
+4. Android 앱은 이전 공개 버전의 리소스 204개를 파일별로 대조하고, 새 화면 파일 3개가 별도 빌드와 일치하는지 확인했다. 로컬에서 기존 인증서로 서명한 후 v2·v3 검증과 zipalign 검사를 수행했다. 서명 키는 배포 환경으로 전송하지 않는다.
+5. 배포 작업은 공개 APK와 검증한 Android 네이티브 빌드를 바탕으로 서명된 파일을 복원한다. 기존 인증서, SHA-256, PWA 오프라인 항목, 계산 모형, Windows 설치 파일의 SHA-512와 blockmap 범위를 검사한다. 빌드한 소스 커밋으로 v1.0.0 태그를 지정하고 다섯 파일의 초안 검증을 통과한 경우 최신 릴리스로 게시한다.
+
+| 파일 | SHA-256 |
+| --- | --- |
+| jmgj-backend.exe | a9f9a0eaac77bf9c8eca7dc69ce2487b26609450289bae60d5cf76059f5a4943 |
+| jmgj-backend.pkg | e290f8eb1f485a696541521e1910a234f6c6e1f699d02091a7cbe511ca07ef45 |
+| AstroSky-1.0.0-PWA.zip | 08323e6ee6e2fcb73b18f15f3fff555015c3b672a6aea4ac4494a36b82335661 |
+| JMGJ-Research-1.0.0-Windows-x64-Setup.exe | c2de8fdaa327b558daba89d1c0585db64db0fea2cb2339eed7d0c00e2a544cfc |
+| JMGJ-Research-1.0.0-Windows-x64-Setup.exe.blockmap | 7ce82a16ee792ea5fc9c979228b495c6733b011c28fc889f8602d46f49ebad1f |
+| latest.yml | c2dfbc94330b74cae86e05cf018ae9886b321a5030cfdcd771249d561e5cbb6a |
+| AstroSky-1.0.0-Android.apk | c1665ea12d02e82b28f1676b836626199e624606cb3b73f2bf8b47d3c2058612 |
+
+## 0.9.10 · 천정 밝기와 방향별 광량 분리 보정
+
+2026-12-21에 [빌드와 진단 기록](https://github.com/root0323/jmgj-research/actions/runs/50734469671)의 소스 `d45cd8a3da03185299add5bff314e5be448b75b1`로 Python 서버와 Next 서버, x64 설치 파일과 업데이트 목록, PWA를 새로 만들었다.
+
+1. Python 78개, Node 38개, 프런트엔드 142개, PWA 14개 테스트를 통과했다. 천정의 기준 광량을 방향별 계산에서 분리하고, 지형과 기상 조건에 따라 천정 계산을 재사용하거나 갱신하는지 확인했다. 합성 지형을 뒤집어 산에 가려진 광원 방향만 차폐되는지 확인했다. 한국 날짜 기준으로 지난 4일 경계와 기상 자료가 일부만 저장된 경우를 점검했다.
+2. 앱에 포함된 WASM 환경에서 합성 광원 1,000개의 고도 90° 계산은 준비 후 3회 중앙값으로 기존 202.14ms, 변경 후 0.04ms였다. 고도 89.99°는 200.27ms에서 6.21ms로 줄었다. 고도 90°에서 변경 후 시간은 이미 계산한 천정값을 캐시에서 읽는 경우로, 최초 계산 시간보다 짧다. 이 결과는 Windows 빌드 환경에서 비교한 기본 밝기 계산 시간이다. 자료 다운로드와 추가 지역 보정은 제외했다.
+3. 독립 프로필에서 패키지의 AstroSky.exe를 `--diagnostics`로 실행하고 1.080초 후 준비 완료를 확인했다. 비인증 접근은 두 서버 모두 403을 반환했다. 업데이트 설정과 야간광 카탈로그가 연결되어 있으며 대용량 타일은 포함되지 않았다. 두 서버 모두 종료 코드 0을 반환했다.
+4. 설치 파일, 차등 업데이트용 blockmap, latest.yml을 함께 배포한다. 게시 전에 설치 파일의 SHA-512와 크기, blockmap 범위, APK 서명과 모델 일치 여부를 검증한다. 이전 버전 및 사용자 설정·기상·지형 캐시는 유지한다.
+
+근거리 위성 픽셀을 격자에 정렬된 사각형으로 나누므로 매우 낮은 고도의 결과는 격자 방향에 민감할 수 있다. 합성 광원과 시선을 동시에 70° 회전시킨 시험에서 최대 변화량이 고도 10°에서 0.02등급, 고도 0.1°에서 0.32등급이었다. 이 시험으로 실제 측정 오차를 추정할 수는 없다.
+
+| 파일 | SHA-256 |
+| --- | --- |
+| jmgj-backend.exe | `555db31205cef0401ef6e8ad3fe279264fd91077e19ab6ee74fe178c4412dcae` |
+| jmgj-backend.pkg | `e67627b1f5ca6bee3b9b780e08b2b45dd355b1e5c2ad5ac2456558d950e9380f` |
+| AstroSky-0.9.10-PWA.zip | `383b113b74deb059eb4a8e559d81ca5f75ee1e0acca73e6da09ea4cd370c7945` |
+| JMGJ-Research-0.9.10-Windows-x64-Setup.exe | `58e258a999f3565bd32ccefb0b315c68f1a0e210586f11f1e93df9ca4ea51d83` |
+| JMGJ-Research-0.9.10-Windows-x64-Setup.exe.blockmap | `9b653e2b36a431127beca95cf9b471c9a54b9736a362aae818c3d9aea785a27f` |
+| latest.yml | `3e709849dcb15f17568fd361bb6798fbd1bb68ae1fee09c75053b83798fae2d9` |
+
+## 0.9.9 · 천정 부근의 방향별 밝기와 Windows 계산 경로 통합
+
+2026-12-20에 소스 `d2077177533d3e6a545480ba77a37376f9339421`를 기준으로 빌드했다. 설치 프로그램과 업데이트 파일은 `0.9.9` 버전의 데스크톱 패키지와 잠금 파일을 사용한다. [Windows 빌드와 진단 기록](https://github.com/root0323/jmgj-research/actions/runs/50626897559)에 설치 프로그램, 차등 다운로드 파일, 업데이트 목록, PWA ZIP의 SHA-256을 기록했다.
+
+1. 빈 Windows 환경에서 의존성을 설치하고 검증된 0.9.8의 공개 카탈로그와 정적 자료만 재사용했다. 현재 소스에서 Next 서버와 PyInstaller 계산 서버를 새로 빌드하고 Electron으로 x64 NSIS 패키지를 생성했다. 이전 설치 프로그램이나 서버를 재사용하지 않았다.
+2. Python 70개, Node 37개, 프런트엔드 138개, PWA 14개 테스트가 통과했다. 합성 광원으로 반경 밖 제외와 약한 광원의 광량 보존을 확인했다. 실제 관측 오차를 평가한 결과는 아니다.
+3. 최종 패키지의 AstroSky.exe를 독립 프로필에서 `--diagnostics`로 실행했다. 1.627초에 준비 완료, 비인증 접근 403, 업데이트 설정과 야간광 카탈로그 연결, 대용량 타일 미포함을 확인했다. 프런트와 계산 서버 모두 코드 0으로 종료했다.
+4. 배포 시 APK 서명과 SHA-256, Windows 목록의 SHA-512, blockmap 크기 합계, PWA의 오프라인 자료와 Android 계산 모듈을 확인한다. 기존 설치 및 업데이트 캐시 관리 정책은 그대로 유지한다.
+
+| 파일 | SHA-256 |
+| --- | --- |
+| jmgj-backend.exe | `12660a2800bffb9bb777a73993981532d983d98d90a3c87e81021f1a176f47a5` |
+| jmgj-backend.pkg | `5f83dd0fa16cc7108f59f81db88ffdb1ba39d60849126ca5dc9707456361566f` |
+| AstroSky-0.9.9-PWA.zip | `4506765480e3097328b0db61327be763f9817df2405f5b3c58ea0cdd2fdeacae` |
+| JMGJ-Research-0.9.9-Windows-x64-Setup.exe | `58d0bc18807fc2b40d19430f369efca5cf4005b55d69b411bde71dbacbb4e864` |
+| JMGJ-Research-0.9.9-Windows-x64-Setup.exe.blockmap | `d14bf4b1c39f4ffce6393dc334dc465a699280fa6f2c4bedfd43e5a7af8106ce` |
+| latest.yml | `d12df0c7b152780301dda91b730ae3a42edeb5a0304421fa7414a7afcb3e755d` |
+
 ## 0.9.3 · 별자리 이름의 반대편 투영 오류 수정
 
 궁수자리의 Nunki를 중심에 놓으면 `Sagittarius`와 함께 반대편 쌍둥이자리의 `Gemini`가 보이고, 다른 이름도 겹쳐 나타나는 0.9.2 화면을 재현했다. 번들 별자리 자료의 이름·좌표 연결은 정상이지만 엔진의 GeoJSON Point 제목이 카메라 뒤쪽에서도 투영되는 문제였다. 별자리 연결선은 기존 엔진으로 유지하고, 이름은 같은 88개 별자리의 좌표를 관측·화면 좌표로 변환해 앞쪽 반구와 화면 안에서만 표시한다. 지평을 켜면 고도 0도 아래의 이름도 숨긴다. 같은 이름 레이어를 중복 출력하지 않도록 기존 Point 제목은 엔진 입력에서 제외한다.
