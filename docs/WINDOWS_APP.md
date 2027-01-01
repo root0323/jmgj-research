@@ -1,5 +1,46 @@
 # Windows 앱 미리보기
 
+## 1.0.1 · 기준별 호핑과 대표 이름
+
+2027-01-02에 [빌드한 소스](https://github.com/root0323/jmgj-research/commit/2fb19058dd07999654e94a6c3f0cb5ebf04025df)를 기준으로 검색 결과 표시와 성도 호핑을 수정했다. 1.0.0의 태그 및 기존 설치 파일, 차등 업데이트 자료는 그대로 유지한다. 관측 모형과 기기 설정, 관측지 및 기상 캐시 형식은 바뀌지 않았다.
+
+### 성도에서 위치 찾기
+
+- 천체를 선택해 별자리선 → 호핑을 켠다. 메시에 천체 61개를 포함한 79개 항목에서 기준별을 잇고, 중점·분할점·연장점·정삼각형의 꼭짓점을 찾은 뒤 목표 위치로 이동한다. 가이드가 없으면 1.0.0의 자동 호핑을 사용한다. 유효한 경로가 없을 때는 “호핑법이 없습니다.”라고 안내한다.
+- classicHop.ts에서 관측 가이드의 기준별을 HYG의 HIP 번호로 식별하고 두 별 사이 대원호를 보간하거나 연장한다. 비율은 가이드의 설명과 좌표를 바탕으로 실제 관측에서 가늠하기 쉬운 값으로 잡았다. 정삼각형은 같은 각거리로 두 꼭짓점 후보를 구하고 목표에 가까운 쪽을 선택한다. 마름모는 별이 아닌 기준점이다. 기준점에서 원래의 목록 좌표까지 구면 각거리와 천구 북쪽에서 동쪽으로 잰 위치각을 나타낸다.
+- 예를 들어 장미 성운은 베텔게우스에서 프로키온 쪽으로 1/3 지점을 잡는다. NGC 2238을 기준으로 할 때 이 지점에서 1.82°, NGC 2244를 기준으로 할 때 1.95° 이동한다. 두 항목의 대표명은 장미 성운으로 통일했다. 사용자가 선택한 목록 항목과 좌표는 그대로 유지하며 별칭은 검색 및 이름 탭에서 찾을 수 있다.
+- 관측 가이드 출처는 설정 → 출처의 성도 호핑 항목에 정리했다. 각 규칙의 출처 키는 다음과 같다.
+
+- fas · [Forsyth Astronomical Society · The Deep Sky](https://www.fas37.org/wp/the-deep-sky/)
+- mar · [Explore Scientific · The Messier Marathon](https://explorescientific.com/pages/the-messier-marathon)
+- rose · [Warren Astronomical Society · WASP](https://warrenastro.org/newsletter/WASP-2018-January.pdf#page=8)
+- cal · [Constellation Guide · California Nebula](https://www.constellation-guide.com/california-nebula/)
+- sword · [Constellation Guide · Orion](https://www.constellation-guide.com/constellation-list/orion-constellation/)
+- ring · [BBC Sky at Night Magazine · M57](https://www.skyatnightmagazine.com/astrophotography/nebulae/ring-nebula)
+- pin · [BBC Sky at Night Magazine · M101](https://c01.purpledshub.com/bbcskyatnight/2023/04/18/deep-sky-tour-20/)
+- antares · [Skyledge · M4](https://www.skyledge.net/Messier4-hop.htm)
+- som · [Star-Splitters · M104](https://bestdoubles.wordpress.com/2011/05/29/theres-an-arrow-in-my-sombrero-and-other-virgo-adventures-%CF%831664-%CF%831649-%CF%831682-and-shj-162/)
+- na · [Sky & Telescope · Deep-Sky Wonders](https://skyandtelescope.org/wp-content/uploads/DSW_Oct2004.pdf#page=1)
+- hp · [High Point Scientific · Star Hopping](https://www.highpointscientific.com/astronomy-hub/post/top-10-star-hopping-targets)
+
+### 검증과 배포 절차
+
+1. [Windows 및 PWA 검증](https://github.com/root0323/jmgj-research/actions/runs/53157211265)에서 Python 78개, Node 38개, 프런트엔드 167개, PWA 14개의 테스트와 Android 웹 타입 검사를 통과했다. 서버는 해당 커밋에서 새로 빌드했다.
+2. 독립 프로필에서 설치 파일에 포함된 AstroSky.exe를 --diagnostics로 실행한 뒤 1657 ms 만에 준비를 마쳤다. 인증 없는 요청이 두 서버에서 모두 403을 반환하고, 업데이트 피드와 야간광 자료 목록을 인식했으며 두 서버가 종료 코드 0으로 종료한 것을 확인했다.
+3. [Android 네이티브 빌드](https://github.com/root0323/jmgj-research/actions/runs/53156459810)의 versionCode는 10001이다. 1.0.0의 10000보다 크다. [Chrome 화면 시험](https://github.com/root0323/jmgj-research/actions/runs/53157582353)에서는 기기 연결을 모의하고 외부 네트워크를 차단한 상태에서 24개 검색어의 첫 결과와 선택 후 대표명, 클릭·Enter 선택, 좌표 없음 안내를 점검했다. NGC 2244의 전체 경로 및 세 단계, M31·M42·M57·M101의 구성과 북극성의 경로 없음 안내도 확인했다. 실제 기기에서의 설치와 센서 시험은 포함하지 않는다.
+4. Android 앱은 이전 공개 버전의 리소스 204개를 파일별로 대조하고, 새 화면 파일 3개가 별도 빌드와 일치하는지 확인했다. 로컬에서 기존 인증서로 서명한 후 v2·v3 검증과 zipalign 검사를 수행했다. 서명 키는 배포 환경으로 전송하지 않는다.
+5. 배포 작업은 공개 APK와 검증한 Android 네이티브 빌드를 바탕으로 서명된 파일을 복원한다. 기존 인증서, SHA-256, PWA 오프라인 항목, 계산 모형, Windows 설치 파일의 SHA-512와 blockmap 범위를 검사한다. 빌드한 소스 커밋으로 v1.0.1 태그를 지정하고 다섯 파일의 초안 검증을 통과한 경우 최신 릴리스로 게시한다.
+
+| 파일 | SHA-256 |
+| --- | --- |
+| jmgj-backend.exe | 60e7487ee32835b9937dbdd1a3dc621bffe3b109407d7bb9fbe33d45fa1ee2df |
+| jmgj-backend.pkg | e290f8eb1f485a696541521e1910a234f6c6e1f699d02091a7cbe511ca07ef45 |
+| AstroSky-1.0.1-PWA.zip | d7f0691ffcf03a9dfbc75596015ee1d9c9060f5cd7bcb9dc42bf63b19c4ec7a9 |
+| JMGJ-Research-1.0.1-Windows-x64-Setup.exe | 7d89f80da42298f95b59baa8131bd6e5e22f6ecc877bc4012dea57988752f846 |
+| JMGJ-Research-1.0.1-Windows-x64-Setup.exe.blockmap | c13ce630da242a6a5b4122ac4a0136872084583373f09f503ac7c3b72d555b59 |
+| latest.yml | 8bf0f7e46480f0f0ae2a4848c3512bd7cb515c879ce44b0ba4757c4b40df1d09 |
+| AstroSky-1.0.1-Android.apk | 0189c910fcc81fff87bf6ff49330850bab3377ad7eb542dd8b9158c5a96c56e3 |
+
 ## 1.0.0 · 통합 검색과 딥스카이 호핑
 
 2027-01-01에 [빌드한 소스](https://github.com/root0323/jmgj-research/commit/01826f2ce09464fbab7fcff453313fe8a25f1f64)를 기준으로 Windows, Android, PWA의 검색과 성도 화면을 갱신했다. 하늘 밝기 모형과 사용자 설정, 관측지·기상·지형 자료의 저장 형식은 0.9.10과 같다.
