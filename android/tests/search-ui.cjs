@@ -29,6 +29,10 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  const cases=[["캘리포니아 성운","캘리포니아 성운"],["California Nebula","캘리포니아 성운"],["장미성운","장미 성운"],["Rosette Nebula","장미 성운"],["Caldwell 49","장미 성운"],["NGC 2244","장미 성운"],["NGC 7840","NGC7840"],["IC 5386","NGC7832"],["M1","게 성운"],["NGC 1976","오리온 성운"],["말머리성운","말머리 성운"],["IC2118","마녀 머리 성운"],["IC 1064","위치 자료"],["북극성","북극성"],["베가","베가"],["Sirius","시리우스"],["시리우스","시리우스"],["메시에 42","오리온 성운"],["M 31","안드로메다 은하"],["NGC2244","장미 성운"],["C50","장미 성운"],["NGC2237","장미 성운"],["NGC2246","장미 성운"],["NGC 1499","캘리포니아 성운"]];
  let failures=0;
  for(const [i,[q,want]] of cases.entries()){
+  // A previous alias selection may already have filled the exact next query.
+  // Clear the input like a user so React sees a new search in that case.
+  if((await page.locator('[aria-label="천체 검색"]').inputValue())===q)
+   await page.locator('[aria-label="천체 검색"]').fill('');
   await js(`{const el=document.querySelector('[aria-label="천체 검색"]');el.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(q)});el.dispatchEvent(new Event('input',{bubbles:true}));true}`);
   await delay(330);
   const first=await js("document.querySelector('#sky-suggestion-0')?.innerText||''");
