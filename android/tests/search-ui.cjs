@@ -21,7 +21,6 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await page.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
  page.on('pageerror',err=>log('pageerror',err.message.slice(0,170)));
  const js=s=>page.evaluate(s);
- await page.clock.setFixedTime(new Date("2027-01-01T14:30:00Z"));
  await page.goto(origin+'/');
  for(let i=0;i<75;i++){if(await js("!!document.querySelector('[aria-label=\"관측 패널 열기\"]')"))break;await delay(220)}
  await js("document.querySelector('[aria-label=\"관측 패널 열기\"]')?.click()");
@@ -33,14 +32,14 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   await js(`{const el=document.querySelector('[aria-label="천체 검색"]');el.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(q)});el.dispatchEvent(new Event('input',{bubbles:true}));true}`);
   await delay(330);
   const first=await js("document.querySelector('#sky-suggestion-0')?.innerText||''");
-  if(!first.includes(want))failures++;
+  if(!first.includes(want)){log("mismatch candidate",q);failures++;}
   if(q==='장미성운'||q==='캘리포니아 성운')fs.writeFileSync('search-'+i+'.png',await page.screenshot());
   if(i%2===0)await js("document.querySelector('#sky-suggestion-0')?.click()");
   else await js("document.querySelector('[aria-label=\"천체 검색\"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
   await delay(380);
   const value=await js("document.querySelector('[aria-label=\"천체 검색\"]').value");
   log(q,first.replaceAll('\n',' / '),value);
-  if(q!=='IC 1064'&&!value.includes(want))failures++;
+  if(q!=='IC 1064'&&!value.includes(want)){log('wrong value',q);failures++;}
   if(q==='IC 1064'&&q!==value)failures++;
   if(i===2||i===6||i===19){await delay(1000);log(await js("document.body.innerText.slice(-520)"));fs.writeFileSync('selected-'+i+'.png',await page.screenshot())}
  }
@@ -64,6 +63,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  };
  await openHops();
  await delay(650);
+ log('California circles',await route.locator('circle').count());
  if(await route.locator('circle').count()<2)failures++;
  await click('다음 호핑');
  if(!(await panel.innerText()).includes('단계'))failures++;
@@ -72,7 +72,8 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await click('호핑 닫기');
  await search("장미성운");
  await openHops();
- await delay(1800);
+ await delay(2150);
+ log("Failures before Rosette",failures);
  const pt=await route.locator('circle').evaluateAll(ns=>ns.map(n=>[n.getBoundingClientRect().x,n.getBoundingClientRect().y]));
  log("Rosette route",await panel.innerText(),pt);
  if(pt.length!==4||pt.some(([x,y])=>x<0||y<0||x>1200||y>820))failures++;
@@ -83,8 +84,8 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  }
  for(let i=1;i<=3;i++){
   await click('다음 호핑');
-  await delay(750);
-  log("Rosette step",i,await panel.innerText());
+  await delay(930);
+  log("Rosette step",i,await panel.innerText(),await route.locator('circle').evaluateAll(ns=>ns.map(n=>[n.getBoundingClientRect().x,n.getBoundingClientRect().y])));
   if(!(await panel.innerText()).includes(i+' / 3단계'))failures++;
  }
  await click('다음 호핑');
