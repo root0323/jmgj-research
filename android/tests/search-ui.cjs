@@ -71,16 +71,23 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await click('호핑 닫기');
  await search("장미성운");
  await openHops();
- await click('다음 호핑');
  await delay(1400);
  const pt=await route.locator('circle').evaluateAll(ns=>ns.map(n=>[n.getBoundingClientRect().x,n.getBoundingClientRect().y]));
  log("Rosette route",await panel.innerText(),pt);
- if(pt.length<2||pt.some(([x,y])=>x<0||y<0||x>1200||y>820))failures++;
+ if(pt.length!==4||pt.some(([x,y])=>x<0||y<0||x>1200||y>820))failures++;
  fs.writeFileSync('rosette.png',await page.screenshot());
  if(process.env.HOP_PREVIEW==='1'){
   const shot=(await page.screenshot({type:'jpeg',quality:94})).toString('base64');
   for(let n=0;n<shot.length;n+=1800)log('HOPIMG '+shot.slice(n,n+1800));
  }
+ for(let i=1;i<=3;i++){
+  await click('다음 호핑');
+  await delay(750);
+  log("Rosette step",i,await panel.innerText());
+  if(!(await panel.innerText()).includes(i+' / 3단계'))failures++;
+ }
+ await click('다음 호핑');
+ if(!(await panel.innerText()).includes('목표 도착'))failures++;
  await click("호핑 닫기");
  await search("북극성");
  await openHops();
