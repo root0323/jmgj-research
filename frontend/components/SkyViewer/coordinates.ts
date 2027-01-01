@@ -1,3 +1,4 @@
+import { namedDeepSky } from "./deepSkyNames";
 import {
   type DeepSkySupplementEntry,
   type DeepSkySupplementIndex,
@@ -657,7 +658,9 @@ function cleanDesignation(value: string) {
 }
 
 function collectSupplementalNames(target: SweObj, primaryName: string) {
-  const names = new Set<string>([primaryName]);
+  const record = namedDeepSky(primaryName);
+  const names = new Set<string>(record
+    ? [record.primary, record.id, primaryName, ...record.aliases] : [primaryName]);
 
   for (const value of [target.name, target.id, target.path, target.getPath?.()]) {
     if (value) names.add(cleanDesignation(value));
@@ -678,7 +681,8 @@ function getAliases(target: SweObj, primaryName: string) {
   try {
     const primaryKey = primaryName.toLowerCase();
     const seen = new Set<string>();
-    return (target.designations?.() ?? [])
+    const record = namedDeepSky(primaryName);
+    return [...(record ? [record.id, record.primary, ...record.aliases] : []), ...(target.designations?.() ?? [])]
       .map(cleanDesignation)
       .filter((name) => {
         const key = name.toLowerCase();

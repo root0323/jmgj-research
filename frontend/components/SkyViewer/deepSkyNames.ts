@@ -1,40 +1,132 @@
-// Curated common names. The Horsehead itself is Barnard 33; IC 434 is its
-// bright background, used here to navigate to the surrounding photographic field.
-const entries = [
-  ["M 1", "게 성운", "게성운", "Crab Nebula"],
-  ["M 8", "석호 성운", "라군 성운", "Lagoon Nebula"],
-  ["M 13", "헤라클레스 구상성단", "헤르쿨레스 구상성단", "Hercules Cluster"],
-  ["M 16", "독수리 성운", "Eagle Nebula"],
-  ["M 17", "오메가 성운", "백조 성운", "Omega Nebula", "Swan Nebula"],
-  ["M 20", "삼렬 성운", "삼열 성운", "Trifid Nebula"],
-  ["M 27", "아령 성운", "덤벨 성운", "Dumbbell Nebula"],
-  ["M 31", "안드로메다 은하", "안드로메다", "Andromeda Galaxy"],
-  ["M 33", "삼각형자리 은하", "삼각형 은하", "Triangulum Galaxy"],
-  ["M 42", "오리온 성운", "오리온 대성운", "Orion Nebula"],
-  ["M 45", "플레이아데스 성단", "플레이아데스", "좀생이별", "Pleiades", "Seven Sisters"],
-  ["M 51", "소용돌이 은하", "Whirlpool Galaxy"],
-  ["M 57", "고리 성운", "링 성운", "Ring Nebula"],
-  ["M 63", "해바라기 은하", "Sunflower Galaxy"],
-  ["M 64", "검은눈 은하", "검은 눈 은하", "Black Eye Galaxy"],
-  ["M 81", "보데 은하", "Bode's Galaxy"],
-  ["M 82", "시가 은하", "시가형 은하", "Cigar Galaxy"],
-  ["M 97", "올빼미 성운", "Owl Nebula"],
-  ["M 101", "바람개비 은하", "Pinwheel Galaxy"],
-  ["M 104", "솜브레로 은하", "Sombrero Galaxy"],
-  ["IC 434", "말머리 성운 주변", "말머리 성운", "말머리", "Horsehead Nebula", "B33", "Barnard 33"],
-] as const;
+import catalogue from "../../data/openngc-search.json";
+import { commonNames } from "./deepSkyAliases";
+import type { SearchSuggestion } from "./types";
 
-const compact = (value: string) => value.toLowerCase().replace(/[^a-z0-9가-힣]/g, "");
-export const DEEP_SKY_NAMES = entries.map(([id, name, ...aliases]) => ({ id, name, aliases,
-  label: `${name} (${id.replace(/ /g, "")})` }));
+// Do not strip the sign from compound catalogues (e.g. ESO 56-115).
+const prefixes: Record<string, string> = {
+  messier: "m", "메시에": "m", "메시어": "m", "메시예": "m", "엠": "m",
+  caldwell: "c", "칼드웰": "c", "콜드웰": "c", "엔지씨": "ngc", "아이씨": "ic",
+  barnard: "b", "바너드": "b", "버나드": "b", sharpless: "sh", melotte: "mel",
+};
+function keyOf(text: string): string {
+  const s = text.normalize("NFKC").toLowerCase().trim()
+    .replace(/^name\s+/, "").replace(/[\s’'‘._·()]/g, "").replace(/[‐‑­–—−]/g, "-");
+  // Also accept SH 2-275, Sh2 275 and Sharpless 2-275.
+  const match = s.match(/^([a-z가-힣]+)-?0*(\d+)([a-z]?|ned0*\d+|[-+]\d+[a-z]?)$/);
+  if (!match) return s;
+  const [, prefix, number, suffix] = match;
+  const name = prefixes[prefix] ?? prefix;
+  if (name === "sh") return name + number + suffix.replace(/-/g, "");
+  return name + number + suffix.replace(/^ned0*/, "ned");
+}
+const displayCode = (s: string) => s.replace(/^([A-Z]+) 0*(\d+)/, "$1$2");
+type RecordRow = [string, number | null, number | null, string, string];
+export type SkyRecord = {
+  id: string;
+  name: string;
+  primary: string;
+  label: string;
+  aliases: string[];
+  detail: string;
+  ra: number | null;
+  dec: number | null;
+  historical: boolean;
+};
+type Index = {
+  byKey: Map<string, SkyRecord>;
+  numbered: [string, SkyRecord][];
+  words: [string, SkyRecord][];
+};
+
+let cache: Index | undefined;
+function index(): Index {
+  if (cache) return cache;
+  const byKey = new Map<string, SkyRecord>();
+  const numbered: Index["numbered"] = [], words: Index["words"] = [];
+  const records: SkyRecord[] = [];
+  for (const [primary, ra, dec, type, names] of catalogue.rows as RecordRow[]) {
+    const aliases = names ? names.split("|") : [];
+    const item = { primary, ra, dec, aliases, historical: type === "NonEx",
+      id: primary, label: "", name: "", detail: "" };
+    byKey.set(keyOf(primary), item);
+    records.push(item);
+  }
+  // Collect cross-identifications before applying names keyed by M or Caldwell number.
+  for (const item of records) {
+    for (const alias of item.aliases) {
+      const key = keyOf(alias);
+      if (!byKey.has(key)) byKey.set(key, item);
+    }
+  }
+  for (const [id, name, ...aliases] of commonNames) {
+    const item = byKey.get(keyOf(id));
+    if (!item) continue;
+    item.name = name;
+    item.aliases = [...new Set([name, ...aliases, ...item.aliases])];
+    // Curated names take precedence over secondary names of nearby objects.
+    byKey.set(keyOf(name), item);
+    for (const alias of aliases) if (!byKey.has(keyOf(alias))) byKey.set(keyOf(alias), item);
+  }
+  for (const item of records) {
+    const codes = [item.primary, ...item.aliases].filter(v => /^(NGC|IC|M|C|B) \d/.test(v));
+    const m = codes.find(s => /^M \d+$/.test(s));
+    item.id = m ?? item.primary;
+    const display = [...new Set([item.id, ...codes].map(displayCode))].join(" · ");
+    const english = item.aliases.find(v => /^[a-z]/i.test(v) && !/\d/.test(v));
+    item.name ||= english ?? "";
+    item.label = item.name ? item.name + " (" + display + ")" : display;
+    item.detail = item.historical
+      ? (item.ra === null ? "목록에 위치 자료가 없습니다" : "실재가 확인되지 않은 기록 · 기록 좌표")
+      : (english && item.name !== english ? english : "");
+    byKey.set(keyOf(item.label), item);
+    if (m && item.name) byKey.set(keyOf(item.name + "(" + m + ")"), item);
+    for (const alias of [item.primary, ...item.aliases]) {
+      const key = keyOf(alias);
+      if (/^(ngc|ic|m|c|b|pgc|ugc|lbn|mel|sh)\d/.test(key)) numbered.push([key, item]);
+      else if (!/\d/.test(key)) words.push([key, item]);
+    }
+  }
+  // Numeric order prevents NGC 1000 from appearing ahead of NGC 10.
+  numbered.sort(([a], [b]) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0));
+  return cache = { byKey, numbered, words };
+}
 
 export function namedDeepSky(term: string) {
-  const key = compact(term);
-  return DEEP_SKY_NAMES.find((item) => [item.id, item.name, item.label, ...item.aliases].some((alias) => compact(alias) === key));
+  return index().byKey.get(keyOf(term));
 }
 
 export function matchingDeepSkyNames(term: string) {
-  const key = compact(term);
+  const key = keyOf(term);
   if (key.length < 2) return [];
-  return DEEP_SKY_NAMES.filter((item) => [item.id, item.name, ...item.aliases].some((alias) => compact(alias).includes(key))).slice(0, 8);
+  const { byKey, numbered, words } = index();
+  const exact = byKey.get(key);
+  const found = new Set<SkyRecord>();
+  if (exact) found.add(exact);
+  const numeric = /^(?:ngc|ic|m|c|b|pgc|ugc|lbn|mel|sh)(?:\d.*)?$/.test(key);
+  if (numeric) {
+    for (const [code, item] of numbered) {
+      if (code.startsWith(key)) found.add(item);
+      if (found.size === 8) break;
+    }
+  } else {
+    for (const [word, item] of words) if (word.startsWith(key)) found.add(item);
+    for (const [word, item] of words) if (word.includes(key)) found.add(item);
+  }
+  return [...found].slice(0, 8);
+}
+
+// This is a coordinate reference only. Never pass its sentinel to the WASM engine.
+export function catalogueSuggestion(item: SkyRecord, query: string): SearchSuggestion {
+  const { ra, dec, label, primary } = item;
+  const alpha = (ra ?? 0) * Math.PI / 180, delta = (dec ?? 0) * Math.PI / 180;
+  const vector = ra === null || dec === null ? undefined :
+    [Math.cos(alpha) * Math.cos(delta), Math.sin(alpha) * Math.cos(delta), Math.sin(delta)];
+  const exact = namedDeepSky(query) === item;
+  return {
+    key: exact ? query.trim().toLowerCase() : primary.toLowerCase(),
+    kind: "deepSky", label, detail: item.detail, unavailable: !vector,
+    priority: exact ? 105 : 36, vector,
+    obj: { v: 0, id: primary, name: primary, radec: vector,
+      designations: () => [primary, ...item.aliases] },
+  };
 }

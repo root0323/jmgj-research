@@ -138,7 +138,9 @@ export type BrightStarCatalog = {
 };
 
 export type SearchSuggestion = {
-  kind?: "milkyWay";
+  kind?: "milkyWay" | "deepSky";
+  detail?: string;
+  unavailable?: boolean;
   key: string;
   label: string;
   obj: SweObj;

@@ -121,7 +121,7 @@ export function SkyViewerControls({
   }, [timePickerMonth]);
 
   function handleSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (suggestions.length === 0) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || suggestions.length === 0) return;
 
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -206,7 +206,7 @@ export function SkyViewerControls({
               onQueryChange(event.target.value);
             }}
             onKeyDown={handleSearchKeyDown}
-            placeholder="Vega, Sirius, HR 7001..."
+            placeholder="장미성운, M31, NGC 1499…"
             aria-label="천체 검색"
             aria-activedescendant={
               selectedSuggestionIndex >= 0
@@ -234,9 +234,11 @@ export function SkyViewerControls({
                   }
                   onMouseDown={(event) => event.preventDefault()}
                   onMouseEnter={() => setActiveSuggestionIndex(index)}
+                  disabled={item.unavailable}
                   onClick={() => onSuggestionSelect(item)}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  {item.detail && <small>{item.detail}</small>}
                 </button>
               ))}
             </div>

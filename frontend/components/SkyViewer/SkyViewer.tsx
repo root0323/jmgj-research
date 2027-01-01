@@ -20,7 +20,7 @@ import {
   setDeepSkySupplementIndex,
 } from "./coordinates";
 import { loadDeepSkySupplementCatalog } from "./deepSkyCatalog";
-import { matchingDeepSkyNames, namedDeepSky } from "./deepSkyNames";
+import { catalogueSuggestion, matchingDeepSkyNames, namedDeepSky } from "./deepSkyNames";
 import {
   DEG_TO_RAD,
   TOGGLE_PATHS,
@@ -858,39 +858,19 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
       return;
     }
 
-    const engine = engineRef.current;
-    const deepSkyCandidates = getDeepSkySearchCandidates(value);
-    const deepSkySuggestions = [];
-    if (engine) {
-      for (const item of matchingDeepSkyNames(value)) {
-        const obj = findEngineObject(engine, item.id);
-        if (obj) deepSkySuggestions.push({ key, label: item.label, obj, priority: 85 });
-      }
+    const result = matchingDeepSkyNames(value).map(item => catalogueSuggestion(item, value));
+    const compact = key.replace(/ /g, "");
+    const others = result[0]?.priority === 105 ? [] : searchSuggestionsRef.current.filter(item =>
+      item.key.includes(key) || (item.key.includes(" ") && item.key.replace(/ /g, "").includes(compact))
+    ).map(item => item.key === key ? { ...item, priority: 100 } : item);
+    const directStar = catalogSearchRef.current.get(key) ??
+      catalogSearchRef.current.get(compact.replace(/^(hip|hd|hr|hyg)0*(\d+)$/, "$1 $2"));
+    if (directStar && !others.some(item => item.obj === directStar)) {
+      others.push({ obj: directStar, key, label: directStar.name ?? value.trim(), priority: 100 });
     }
-    if (engine && deepSkyCandidates.length > 0) {
-      const deepSkyTarget = findEngineObject(engine, value);
-      if (deepSkyTarget) {
-        deepSkySuggestions.push({
-          key,
-          label: deepSkyCandidates[0],
-          obj: deepSkyTarget,
-          priority: 80,
-        });
-      }
-    }
-    const deepSkyOnly = deepSkyCandidates.length > 0;
-
-    setSuggestions(
-      dedupeSearchSuggestions(
-        [...deepSkySuggestions, ...searchSuggestionsRef.current].filter((item) =>
-          deepSkyOnly
-            ? item.key === key || item.key.startsWith(key)
-            : item.key.startsWith(key) || item.key.includes(key)
-        )
-      )
-        .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
-        .slice(0, 8)
-    );
+    setSuggestions(dedupeSearchSuggestions([...result, ...others])
+      .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
+      .slice(0, 8));
   }
 
   function setMilkyWayOutlineVisible(visible: boolean) {
@@ -926,7 +906,8 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     const nextTarget = { label, obj: target, vector };
     selectedTargetRef.current = nextTarget;
     setIsObjectInfoOpen(true);
-    setEngineSelection(engine, target);
+    if (target.v) setEngineSelection(engine, target);
+    else clearEngineSelection(engine);
     trackingTargetRef.current = null;
     if (trackingActivationTimeoutRef.current !== null) {
       window.clearTimeout(trackingActivationTimeoutRef.current);
@@ -1003,6 +984,14 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
   function focusSuggestion(item: SearchSuggestion) {
     const engine = engineRef.current;
     if (!engine) return;
+    if (item.unavailable) return;
+    if (item.kind === "deepSky") {
+      // Look up one native object on selection, never eight on every keystroke.
+      // Coordinates and aliases remain available even with unloaded sky tiles.
+      const native = findEngineObject(engine, item.obj.id ?? item.label);
+      focusTarget(native ?? item.obj, item.label, item.vector);
+      return;
+    }
     if (item.kind === "milkyWay") {
       releaseCompassForManualView();
       clearSelectedTarget();
@@ -1176,57 +1165,28 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     if (!engine || !term) return;
 
     try {
+      const deep = namedDeepSky(term);
+      if (deep) {
+        focusSuggestion(catalogueSuggestion(deep, term));
+        return;
+      }
+      if (suggestions.length) {
+        focusSuggestion(suggestions[0]);
+        return;
+      }
       const normalizedTerm = normalizeSearchKey(term);
       const selectedTarget =
         selectedTargetRef.current &&
         normalizeSearchKey(selectedTargetRef.current.label) === normalizedTerm
           ? selectedTargetRef.current
           : null;
-      const exactSuggestion =
-        suggestions.find((item) => item.key === normalizedTerm) ??
-        searchSuggestionsRef.current.find((item) => item.key === normalizedTerm);
-      const milkyWaySuggestion = exactSuggestion ?? suggestions[0];
-      if (milkyWaySuggestion?.kind === "milkyWay") {
-        focusSuggestion(milkyWaySuggestion);
-        return;
-      }
-      const engineTarget = findEngineObject(engine, term);
-      const catalogTarget = catalogSearchRef.current.get(normalizedTerm);
-      const target =
-        selectedTarget?.obj ??
-        exactSuggestion?.obj ??
-        catalogTarget ??
-        engineTarget ??
-        suggestions[0]?.obj ??
-        null;
-      if (!target) {
-        return;
-      }
-
-      const matchedClickTarget = clickTargetsRef.current.find(
-        (item) => item.obj.v === target.v
-      );
-      focusTarget(
-        target,
-        selectedTarget?.label ??
-          exactSuggestion?.label ??
-          matchedClickTarget?.label ??
-          (suggestions[0]?.obj === target ? suggestions[0].label : undefined) ??
-          namedDeepSky(term)?.label ?? labelForObject(target, term, clickTargetsRef.current),
-        selectedTarget?.obj === target
-          ? selectedTarget.vector
-          : exactSuggestion?.obj === target
-          ? exactSuggestion.vector
-          : catalogTarget === target
-          ? exactSuggestion?.vector ?? matchedClickTarget?.vector
-          : engineTarget === target
-          ? undefined
-          : matchedClickTarget?.vector
-          ? matchedClickTarget.vector
-          : suggestions[0]?.obj === target
-            ? suggestions[0].vector
-            : undefined
-      );
+      const target = selectedTarget?.obj ?? catalogSearchRef.current.get(normalizedTerm)
+        ?? findEngineObject(engine, term);
+      if (!target) return;
+      const matched = clickTargetsRef.current.find(item => item.obj.v === target.v);
+      focusTarget(target,
+        selectedTarget?.label ?? matched?.label ?? labelForObject(target, term, clickTargetsRef.current),
+        selectedTarget?.vector ?? matched?.vector);
     } catch (error) {
       console.error(error);
     }

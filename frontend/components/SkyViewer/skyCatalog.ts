@@ -109,6 +109,20 @@ const STAR_DISPLAY_NAME_OVERRIDES = new Map([
   ["aschere", "Sirius"],
 ]);
 
+// Index the spelling on the same HYG object so Korean names do not create extra stars.
+const koreanStars: Record<string, string> = {
+  polaris: "북극성|폴라리스", sirius: "시리우스|천랑성", vega: "베가|직녀성|직녀",
+  altair: "알타이르|견우성|견우", deneb: "데네브", betelgeuse: "베텔게우스|베텔기우스",
+  rigel: "리겔", capella: "카펠라", aldebaran: "알데바란", arcturus: "아크투루스|아르크투루스",
+  antares: "안타레스", procyon: "프로키온|프로시온", spica: "스피카", canopus: "카노푸스|노인성",
+  regulus: "레굴루스", fomalhaut: "포말하우트|포말하우트성", castor: "카스토르", pollux: "폴룩스",
+  achernar: "아케르나르", hadar: "하다르", acrux: "아크룩스", mirach: "미라크", algol: "알골",
+  kochab: "코카브|코카프", mizar: "미자르", alcor: "알코르", dubhe: "두베", merak: "메라크",
+  alioth: "알리오트", alkaid: "알카이드", alnilam: "알닐람", alnitak: "알니타크|알니탁",
+  mintaka: "민타카", saiph: "사이프", bellatrix: "벨라트릭스", sadr: "사드르", nunki: "눈키",
+  denebola: "데네볼라", mira: "미라", hamal: "하말", mirfak: "미르파크", menkar: "멘카르",
+};
+
 type HipStarCache = {
   stars: Array<{
     hip: number;
@@ -191,22 +205,17 @@ const BAYER_CODES = new Map([
 
 
 export function normalizeSearchKey(value: string) {
-  return value.toLowerCase().replace(/[^a-z0-9가-힣]+/g, " ").trim();
+  return value.normalize("NFKC").toLowerCase().replace(/[^a-z0-9가-힣]+/g, " ").trim();
 }
 
 export function getDeepSkySearchCandidates(term: string) {
-  const normalized = namedDeepSky(term)?.id ?? term.trim();
-  const match = normalized.match(/^(m|messier|ngc|ic)\s*0*([0-9]+)$/i);
-  if (!match) return [];
-
-  const catalog = match[1].toLowerCase() === "messier" ? "M" : match[1].toUpperCase();
-  const number = String(Number(match[2]));
-  return [
-    `${catalog} ${number}`,
-    `${catalog}${number}`,
-    `NAME ${catalog} ${number}`,
-    `NAME ${catalog}${number}`,
-  ];
+  const item = namedDeepSky(term);
+  if (!item) return [];
+  const ids = new Set([item.id, item.primary, ...item.aliases.filter(name => /^(?:NGC|IC|M|C|B) \d/.test(name))]);
+  return [...ids].flatMap(id => {
+    const compact = id.replace(/\s/g, "");
+    return [id, compact, `NAME ${id}`, `NAME ${compact}`];
+  });
 }
 
 export function titleCaseName(value: string) {
@@ -559,6 +568,12 @@ export async function loadBrightStarCatalog(
       renderableStar.clickTargetAdded = true;
     }
 
+    const korean = koreanStars[star.name.toLowerCase()]?.split("|") ?? [];
+    for (const alias of korean) {
+      const key = normalizeSearchKey(alias);
+      searchIndex.set(key, obj);
+      suggestions.push({ key, label: displayName, detail: korean.join(" · "), obj, vector, priority: 45 });
+    }
     for (const name of star.names) {
       const key = normalizeSearchKey(name);
       if (key) searchIndex.set(key, obj);
