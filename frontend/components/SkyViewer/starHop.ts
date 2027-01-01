@@ -1,7 +1,8 @@
+import { representativeName } from "./deepSkyNames";
 import type { SkyRecord } from "./deepSkyNames";
 import type { BrightStar } from "./types";
 
-export type Waypoint = { label: string; vector: number[]; mag: number | null };
+export type Waypoint = { label: string; vector: number[]; mag: number | null; hip?: number | null };
 const rad = Math.PI / 180;
 const directions = ["북", "북동", "동", "남동", "남", "남서", "서", "북서"];
 
@@ -26,13 +27,13 @@ export function leg(a: number[], b: number[]) {
 export function guideStars(stars: BrightStar[]): Waypoint[] {
   return stars.filter(s => s.vmag <= 5.5 && [s.vmag,s.ra,s.dec].every(Number.isFinite))
     .map(s => ({
-      label: s.name.trim().replace(/\s+/g, " "), mag: s.vmag, vector: unit(s.ra,s.dec),
+      hip: s.hip, label: s.name.trim().replace(/\s+/g, " "), mag: s.vmag, vector: unit(s.ra,s.dec),
     }));
 }
 
 export function hopGoal(item?: SkyRecord): Waypoint | null {
   if (!item || item.historical || item.ra == null || item.dec == null) return null;
-  return { label: item.name || item.id, mag: null, vector: unit(item.ra,item.dec) };
+  return { label: representativeName(item), mag: null, vector: unit(item.ra,item.dec) };
 }
 
 // Work outwards from the destination. Only actual HYG stars can be waypoints.

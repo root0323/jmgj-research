@@ -66,6 +66,7 @@ import { ConstellationLabelsOverlay } from "./ConstellationLabelsOverlay";
 import { SkyViewerToolbar } from "./SkyViewerToolbar";
 import type { DisplayToggleName, DisplayToggles } from "./SkyViewerToolbar";
 import {
+  displayTitle,
   FEATURED_STAR_NAMES,
   getDeepSkySearchCandidates,
   getPreferredStarDisplayName,
@@ -397,8 +398,7 @@ function dedupeSearchSuggestions(items: SearchSuggestion[]) {
   const unique: SearchSuggestion[] = [];
 
   for (const item of items) {
-    const normalizedLabel = normalizeSearchKey(item.label);
-    const signature = `${normalizedLabel}:${item.obj.v}`;
+    const signature = normalizeSearchKey(displayTitle(item.label));
     if (seen.has(signature)) continue;
 
     seen.add(signature);
@@ -727,7 +727,7 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     if (!onSightReference) return;
     const engine = engineRef.current;
     onSightReference(compassFollowing && selectedInfo && engine ? {
-      name: selectedInfo.name, altitudeDegrees: selectedInfo.altitudeDegrees,
+      name: displayTitle(selectedInfo.name), altitudeDegrees: selectedInfo.altitudeDegrees,
       azimuthDegrees: selectedInfo.azimuthDegrees, time: simulatedTimeRef.current.getTime(),
       realtime: !isTimePaused && timeSpeedIndex === 0 && timeDirection === 1 && !isEditingTime,
       daylight: isSunAboveHorizon(engine),
@@ -857,7 +857,9 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     };
   }, []);
 
+  const submittedLabel = useRef<string | null>(null);
   function updateQuery(value: string) {
+    submittedLabel.current = null;
     setQuery(value);
 
     const key = normalizeSearchKey(value);
@@ -924,7 +926,8 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
       window.clearTimeout(trackingActivationTimeoutRef.current);
     }
     addPlanetSurveyIfNeeded(engine, label, loadedPlanetSurveysRef.current);
-    setQuery(label);
+    submittedLabel.current = label;
+    setQuery(displayTitle(label));
     applySelectedInfo(
       getSafeObjectInfo(
         engine,
@@ -966,7 +969,8 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     setEngineSelection(engine, target);
     cancelTargetTracking();
     addPlanetSurveyIfNeeded(engine, label, loadedPlanetSurveysRef.current);
-    setQuery(label);
+    submittedLabel.current = label;
+    setQuery(displayTitle(label));
     applySelectedInfo(
       getSafeObjectInfo(
         engine,
@@ -986,6 +990,7 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
   function clearSelectedTarget() {
     const engine = engineRef.current;
     setMilkyWayOutlineVisible(false);
+    submittedLabel.current = null;
     selectedTargetRef.current = null;
     hopFovRef.current = null;
     setHopSelection(previous => ({ label: "", serial: previous.serial+1 }));
@@ -1017,7 +1022,6 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
       setMilkyWayOutlineVisible(true);
       return;
     }
-    setQuery(item.label);
     focusTarget(item.obj, item.label, item.vector);
   }
 
@@ -1181,6 +1185,12 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     if (!engine || !term) return;
 
     try {
+      // Enter on an unchanged short title must keep the selected component.
+      const current = selectedTargetRef.current;
+      if (current && submittedLabel.current === current.label && term === displayTitle(current.label)) {
+        focusTarget(current.obj, current.label, current.vector);
+        return;
+      }
       const deep = namedDeepSky(term);
       if (deep) {
         focusSuggestion(catalogueSuggestion(deep, term));
@@ -1691,6 +1701,7 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
       />}
       {!toggles.starHop && !fieldOfView.preview && <ObjectInfoPanel info={isObjectInfoOpen && selectedInfo ? {
         ...selectedInfo,
+        name: displayTitle(hopSelection.label || selectedInfo.name),
         calculationFields: skyBrightness === null
           ? selectedInfo.calculationFields.filter(([key]) => !["관측 난이도","난이도 설명","사용된 하늘 밝기"].includes(key))
           : selectedInfo.calculationFields,

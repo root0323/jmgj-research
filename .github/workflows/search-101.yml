@@ -1,0 +1,43 @@
+name: Check offline Android search 1.0.1
+on:
+  push:
+    branches: [codex/release-1.0.1]
+    paths: ['.github/workflows/search-101.yml','android/tests/search-ui.cjs']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the Android search UI and verify each changed asset
+        run: |
+          set -euo pipefail
+          if ! fc-list :lang=ko | grep -q .; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq fonts-noto-cjk
+          fi
+          npm ci --prefix frontend --no-fund --no-audit
+          node frontend/node_modules/vite/bin/vite.js build --config android/web/vite.config.mts --configLoader runner
+          curl -fsSL 'https://github.com/root0323/jmgj-research/releases/download/v1.0.0/AstroSky-1.0.0-Android.apk' -o base.apk
+          echo 'c1665ea12d02e82b28f1676b836626199e624606cb3b73f2bf8b47d3c2058612  base.apk' | sha256sum -c
+          unzip -q base.apk 'assets/web/*'
+          mv assets/web web
+          cp -r android/web/dist/* web/
+          sha256sum web/index.html android/web/dist/assets/*
+          npm install --prefix "$RUNNER_TEMP/ui" --no-fund --no-audit playwright@1.56.1
+          google-chrome --version
+      - name: Check autocomplete, taps, Korean names and Enter on the offline UI
+        run: HOP_PREVIEW=1 CHROME_BIN="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/ui/node_modules" node android/tests/search-ui.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-101-ui-checks
+          path: '*.png'
+          retention-days: 2

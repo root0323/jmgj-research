@@ -4,7 +4,7 @@ const fs=require('node:fs'), http=require('node:http'),path=require('node:path')
 const log=console.log;
 const types={'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.png':'image/png','.svg':'image/svg+xml'};
 const bridge= `<script>
-window.AstroSkyAndroid={postMessage(s){const {id,action}=JSON.parse(s);setTimeout(()=>window.__astroskyResult(id,action==='capabilities'?{android:true,compass:false,version:'1.0.0'}:action==='credential'?{}:{error:'offline test'}),1)}};
+window.AstroSkyAndroid={postMessage(s){const {id,action}=JSON.parse(s);setTimeout(()=>window.__astroskyResult(id,action==='capabilities'?{android:true,compass:false,version:'1.0.1'}:action==='credential'?{}:{error:'offline test'}),1)}};
 window.issues=[];window.onerror=(e)=>issues.push(String(e));
 </script>`;
 const server=http.createServer((req,res)=>{
@@ -26,20 +26,20 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await js("document.querySelector('[aria-label=\"관측 패널 열기\"]')?.click()");
  await delay(800);log(await js("document.body.innerText.slice(0,220)"));
  for(let i=0;i<50;i++){if(await js("!!document.querySelector('[aria-label=\"천체 검색\"]') && !document.querySelector('form button[type=submit]')?.disabled"))break;await delay(300);}
- const cases=[['캘리포니아 성운','NGC1499'],['California Nebula','NGC1499'],['장미성운','NGC2238'],['Rosette Nebula','NGC2238'],['Caldwell 49','NGC2238'],['NGC 2244','NGC2244'],['NGC 7840','NGC7840'],['IC 5386','IC5386'],['M1','M1 ·'],['NGC 1976','M42'],['말머리성운','B33'],['IC2118','NGC1909'],['IC 1064','위치 자료'],['북극성','Polaris'],['베가','Vega'],['Sirius','Sirius'],['시리우스','Sirius'],['메시에 42','M42'],['M 31','M31'],['NGC 1499','NGC1499']];
+ const cases=[["캘리포니아 성운","캘리포니아 성운"],["California Nebula","캘리포니아 성운"],["장미성운","장미 성운"],["Rosette Nebula","장미 성운"],["Caldwell 49","장미 성운"],["NGC 2244","장미 성운"],["NGC 7840","NGC7840"],["IC 5386","NGC7832"],["M1","게 성운"],["NGC 1976","오리온 성운"],["말머리성운","말머리 성운"],["IC2118","마녀 머리 성운"],["IC 1064","위치 자료"],["북극성","북극성"],["베가","베가"],["Sirius","시리우스"],["시리우스","시리우스"],["메시에 42","오리온 성운"],["M 31","안드로메다 은하"],["NGC2244","장미 성운"],["C50","장미 성운"],["NGC2237","장미 성운"],["NGC2246","장미 성운"],["NGC 1499","캘리포니아 성운"]];
  let failures=0;
  for(const [i,[q,want]] of cases.entries()){
   await js(`{const el=document.querySelector('[aria-label="천체 검색"]');el.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(q)});el.dispatchEvent(new Event('input',{bubbles:true}));true}`);
   await delay(330);
   const first=await js("document.querySelector('#sky-suggestion-0')?.innerText||''");
-  if(!first.includes(want)){log("mismatch candidate",q);failures++;}
+  if(q==='IC 1064'?!first.includes(want):first.trim()!==want){log("mismatch candidate",q);failures++;}
   if(q==='장미성운'||q==='캘리포니아 성운')fs.writeFileSync('search-'+i+'.png',await page.screenshot());
   if(i%2===0)await js("document.querySelector('#sky-suggestion-0')?.click()");
   else await js("document.querySelector('[aria-label=\"천체 검색\"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
   await delay(380);
   const value=await js("document.querySelector('[aria-label=\"천체 검색\"]').value");
   log(q,first.replaceAll('\n',' / '),value);
-  if(q!=='IC 1064'&&!value.includes(want)){log('wrong value',q);failures++;}
+  if(q!=='IC 1064'&&value!==want){log('wrong value',q);failures++;}
   if(q==='IC 1064'&&q!==value)failures++;
   if(i===2||i===6||i===19){await delay(1000);log(await js("document.body.innerText.slice(-520)"));fs.writeFileSync('selected-'+i+'.png',await page.screenshot())}
  }
@@ -70,13 +70,13 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await panel.getByText('이전',{exact:true}).click();
  if(!(await panel.innerText()).includes('전체 경로'))failures++;
  await click('호핑 닫기');
- await search("장미성운");
+ await search("NGC2244");
  await openHops();
  await delay(2150);
  log("Failures before Rosette",failures);
  const pt=await route.locator('circle').evaluateAll(ns=>ns.map(n=>[n.getBoundingClientRect().x,n.getBoundingClientRect().y]));
  log("Rosette route",await panel.innerText(),pt);
- if(pt.length!==4||pt.some(([x,y])=>x<0||y<0||x>1200||y>820))failures++;
+ if(!((await panel.innerText()).includes('1/3 지점'))||await route.locator('[aria-label="호핑 기준점"]').count()!==1||pt.length!==3||pt.some(([x,y])=>x<0||y<0||x>1200||y>820))failures++;
  fs.writeFileSync('rosette.png',await page.screenshot());
  if(process.env.HOP_PREVIEW==='1'){
   const shot=(await page.screenshot({type:'jpeg',quality:94})).toString('base64');
@@ -91,6 +91,17 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await click('다음 호핑');
  if(!(await panel.innerText()).includes('목표 도착'))failures++;
  await click("호핑 닫기");
+ for(const [target,method] of [["M31","1배 더 연장"],["M42","중점"],["M101","정삼각형"],["M57","3/5 지점"]]){
+  await search(target);
+  await openHops();
+  await click('다음 호핑');
+  await click('다음 호핑');
+  await delay(800);
+  const stepText=await panel.innerText();
+  log('Geometry guide',target,stepText.replaceAll('\n',' / '));
+  if(!stepText.includes(method)||await route.locator('[aria-label="호핑 기준점"]').count()!==1)failures++;
+  await click("호핑 닫기");
+ }
  await search("북극성");
  await openHops();
  if(!(await panel.innerText()).includes('호핑법이 없습니다.')||await route.count())failures++;

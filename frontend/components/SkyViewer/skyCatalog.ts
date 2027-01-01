@@ -7,7 +7,7 @@ import type {
 } from "./types";
 import { guideStars } from "./starHop";
 import type { Waypoint } from "./starHop";
-import { namedDeepSky } from "./deepSkyNames";
+import { namedDeepSky, representativeName } from "./deepSkyNames";
 
 const DEG_TO_RAD = Math.PI / 180;
 const DEFAULT_RENDERED_STAR_MAG = 5.3;
@@ -124,6 +124,11 @@ const koreanStars: Record<string, string> = {
   mintaka: "민타카", saiph: "사이프", bellatrix: "벨라트릭스", sadr: "사드르", nunki: "눈키",
   denebola: "데네볼라", mira: "미라", hamal: "하말", mirfak: "미르파크", menkar: "멘카르",
 };
+
+export function displayTitle(label: string) {
+  const record = namedDeepSky(label);
+  return record ? representativeName(record) : koreanStars[label.toLowerCase()]?.split("|")[0] ?? label;
+}
 
 type HipStarCache = {
   stars: Array<{
@@ -581,7 +586,7 @@ export async function loadBrightStarCatalog(
     for (const alias of korean) {
       const key = normalizeSearchKey(alias);
       searchIndex.set(key, obj);
-      suggestions.push({ key, label: displayName, detail: korean.join(" · "), obj, vector, priority: 45 });
+      suggestions.push({ key, label: displayName, obj, vector, priority: 45 });
     }
     for (const name of star.names) {
       const key = normalizeSearchKey(name);

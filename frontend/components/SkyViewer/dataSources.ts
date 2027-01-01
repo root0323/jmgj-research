@@ -14,6 +14,22 @@ type DataSourceGroup = {
 // Add new external APIs, datasets and assets here when introducing them.
 export const DATA_SOURCE_GROUPS: readonly DataSourceGroup[] = [
   {
+    title: "성도 호핑 · 관측 가이드",
+    sources: [
+      { name: "Forsyth Astronomical Society · The Deep Sky", url: "https://www.fas37.org/wp/the-deep-sky/", description: "별자리의 기준별과 선분 연장, 중점으로 찾는 천체" },
+      { name: "Explore Scientific · The Messier Marathon", url: "https://explorescientific.com/pages/the-messier-marathon", description: "메시에 천체의 길잡이별과 주변 천체 배치" },
+      { name: "Warren Astronomical Society · WASP", url: "https://warrenastro.org/newsletter/WASP-2018-January.pdf#page=8", description: "베텔게우스와 프로키온을 잇는 장미성운 탐색법" },
+      { name: "Constellation Guide · California Nebula", url: "https://www.constellation-guide.com/california-nebula/", description: "미르파크와 알데바란을 이용한 캘리포니아성운 탐색" },
+      { name: "Constellation Guide · Orion", url: "https://www.constellation-guide.com/constellation-list/orion-constellation/", description: "오리온의 검을 이루는 별과 성운" },
+      { name: "BBC Sky at Night Magazine · M57", url: "https://www.skyatnightmagazine.com/astrophotography/nebulae/ring-nebula", description: "고리성운의 3/5 지점" },
+      { name: "BBC Sky at Night Magazine · M101", url: "https://c01.purpledshub.com/bbcskyatnight/2023/04/18/deep-sky-tour-20/", description: "미자르와 알카이드를 밑변으로 그리는 정삼각형" },
+      { name: "Skyledge · M4", url: "https://www.skyledge.net/Messier4-hop.htm", description: "안타레스와 전갈자리 σ 사이의 중점" },
+      { name: "Star-Splitters · M104", url: "https://bestdoubles.wordpress.com/2011/05/29/theres-an-arrow-in-my-sombrero-and-other-virgo-adventures-%CF%831664-%CF%831649-%CF%831682-and-shj-162/", description: "솜브레로 은하의 기준별" },
+      { name: "Sky & Telescope · Deep-Sky Wonders", url: "https://skyandtelescope.org/wp-content/uploads/DSW_Oct2004.pdf#page=1", description: "백조자리 ξ와 데네브로 북아메리카성운 찾기" },
+      { name: "High Point Scientific · Star Hopping", url: "https://www.highpointscientific.com/astronomy-hub/post/top-10-star-hopping-targets", description: "NGC 2169를 찾는 길잡이별" },
+    ],
+  },
+  {
     title: "앱 실행·기기 센서",
     sources: [
       { name: "WebKit 저장 정책", url: "https://webkit.org/blog/14403/updates-to-storage-policy/", description: "아이폰·아이패드 PWA의 지역 자료·기상·장비 저장과 영구 저장 권한 정책" },

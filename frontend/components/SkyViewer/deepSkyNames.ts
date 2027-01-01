@@ -95,6 +95,14 @@ export function namedDeepSky(term: string) {
   return index().byKey.get(keyOf(term));
 }
 
+// The title is for display only. Component coordinates, aliases and the native
+// lookup still use the original catalogue record, even for shared titles.
+const rosette = new Set(["NGC 2237", "NGC 2238", "NGC 2239", "NGC 2244", "NGC 2246"]);
+export function representativeName(record: SkyRecord): string {
+  if (rosette.has(record.primary)) return "장미 성운";
+  return record.name || displayCode(record.id);
+}
+
 export function matchingDeepSkyNames(term: string) {
   const key = keyOf(term);
   if (key.length < 2) return [];
@@ -124,7 +132,7 @@ export function catalogueSuggestion(item: SkyRecord, query: string): SearchSugge
   const exact = namedDeepSky(query) === item;
   return {
     key: exact ? query.trim().toLowerCase() : primary.toLowerCase(),
-    kind: "deepSky", label, detail: item.detail, unavailable: !vector,
+    kind: "deepSky", label, detail: item.historical ? item.detail : undefined, unavailable: !vector,
     priority: exact ? 105 : 36, vector,
     obj: { v: 0, id: primary, name: primary, radec: vector,
       designations: () => [primary, ...item.aliases] },

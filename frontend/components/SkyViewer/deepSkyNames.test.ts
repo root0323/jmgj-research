@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { getDeepSkySearchCandidates } from "./skyCatalog";
+import { displayTitle, getDeepSkySearchCandidates } from "./skyCatalog";
 import { commonNames } from "./deepSkyAliases";
 import { catalogueSuggestion, matchingDeepSkyNames, namedDeepSky } from "./deepSkyNames";
 import { ensureDssDataSource } from "./engineControls";
@@ -14,6 +14,18 @@ describe("deep-sky name search", () => {
     expect(getDeepSkySearchCandidates("IC434")[0]).toBe("IC 434");
     expect(getDeepSkySearchCandidates("시리우스")).toEqual([]);
   });
+  it("shows one title without changing the selected component", () => {
+    for (const name of ["NGC2244","NGC2239","C49","C50","장미성운","Rosette Nebula","NGC2237","NGC2246"]) {
+      const suggestion = catalogueSuggestion(namedDeepSky(name)!, name);
+      expect(displayTitle(suggestion.label)).toBe("장미 성운");
+      expect(suggestion.detail).toBeFalsy();
+    }
+    expect(displayTitle(namedDeepSky("NGC1976")!.label)).toBe("오리온 성운");
+    expect(displayTitle("Polaris")).toBe("북극성");
+    expect(displayTitle(namedDeepSky("NGC7840")!.label)).toBe("NGC7840");
+    expect(namedDeepSky("NGC2244")!.ra).not.toBe(namedDeepSky("장미성운")!.ra);
+  });
+
   it("keeps foregrounds, cluster members and nebular components distinct", () => {
     expect(matchingDeepSkyNames("안드로")[0].id).toBe("M 31");
     expect(matchingDeepSkyNames("말머리")[0].id).toBe("B 33");

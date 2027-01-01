@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { displayTitle } from "./skyCatalog";
 import { LocationPicker } from "./LocationPicker";
 import styles from "./SkyViewer.module.css";
 import type { DisplayToggleName, DisplayToggles } from "./SkyViewerToolbar";
@@ -237,7 +238,7 @@ export function SkyViewerControls({
                   disabled={item.unavailable}
                   onClick={() => onSuggestionSelect(item)}
                 >
-                  <span>{item.label}</span>
+                  <span>{displayTitle(item.label)}</span>
                   {item.detail && <small>{item.detail}</small>}
                 </button>
               ))}
