@@ -1,0 +1,44 @@
+name: Verify AstroSky 1.0.0 offline Android inputs
+on:
+  push:
+    branches: [codex/release-1.0.0]
+    paths: ['.github/workflows/inputs-100.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  inputs:
+    if: github.repository == 'root0323/jmgj-research'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify the public APK and native build, stage content-addressed public release inputs for offline signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: root0323/jmgj-research
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$REPO/actions/runs/53151222161 --jq .head_sha)" = 56ace4ba991a8ef76db4c1162349903be42e6c98
+          gh run download 53151222161 -R "$REPO" -n android-100-unsigned-native
+          gh release download v0.9.10 -R "$REPO" -p 'AstroSky-0.9.10-Android.apk'
+          sha256sum --check <<'SUMS'
+          92310650729cc5dabc2ee743a80f8b87a1e38d0ad060150f40f9e37a19a3a510  app-release-unsigned.apk
+          8080c5c1cd3c1914a1f07e1c2bc816452a5a63a11dfb75ae17ac4430e970a807  AstroSky-0.9.10-Android.apk
+          SUMS
+          python3 - <<'PY'
+          import json,base64,hashlib,zipfile,pathlib,subprocess
+          sha=lambda data:hashlib.sha256(data).hexdigest()
+          with zipfile.ZipFile('AstroSky-0.9.10-Android.apk') as z:
+              web={n[11:]:sha(z.read(n)) for n in z.namelist() if n.startswith('assets/web/')}
+              assert len(web)==207 and not any('..' in n for n in web)
+              data={'android-native':pathlib.Path('app-release-unsigned.apk').read_bytes(),
+                    'verified-manifest':json.dumps(web,sort_keys=True).encode(),
+                    'public-model':z.read('assets/web/mobile-model/model.zip'),
+                    'public-worker':z.read('assets/web/mobile-model/worker.js')}
+          # Store the exact public build inputs by their Git object ids, without updating any branch.
+          for name,value in data.items():
+              payload=json.dumps({'encoding':'base64','content':base64.b64encode(value).decode()})
+              oid=subprocess.check_output(['gh','api','repos/root0323/jmgj-research/git/blobs','--method','POST','--input','-','--jq','.sha'],input=payload.encode()).decode().strip()
+              assert oid==hashlib.sha1(b'blob '+str(len(value)).encode()+b'\0'+value).hexdigest()
+              print('Verified input',name,oid,sha(value),len(value))
+          PY
