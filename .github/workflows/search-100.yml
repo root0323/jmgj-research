@@ -19,6 +19,10 @@ jobs:
       - name: Build the Android search UI and verify each changed asset
         run: |
           set -euo pipefail
+          if ! fc-list :lang=ko | grep -q .; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq fonts-noto-cjk
+          fi
           npm ci --prefix frontend --no-fund --no-audit
           node frontend/node_modules/vite/bin/vite.js build --config android/web/vite.config.mts --configLoader runner
           curl -fsSL 'https://github.com/root0323/jmgj-research/releases/download/v0.9.10/AstroSky-0.9.10-Android.apk' -o base.apk
@@ -30,7 +34,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/ui" --no-fund --no-audit playwright@1.56.1
           google-chrome --version
       - name: Check autocomplete, taps, Korean names and Enter on the offline UI
-        run: CHROME_BIN="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/ui/node_modules" node android/tests/search-ui.cjs
+        run: HOP_PREVIEW=1 CHROME_BIN="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/ui/node_modules" node android/tests/search-ui.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -5,6 +5,8 @@ import type {
   StellariumEngine,
   SweObj,
 } from "./types";
+import { guideStars } from "./starHop";
+import type { Waypoint } from "./starHop";
 import { namedDeepSky } from "./deepSkyNames";
 
 const DEG_TO_RAD = Math.PI / 180;
@@ -507,7 +509,8 @@ export async function loadBrightStarCatalog(
   engine: StellariumEngine,
   searchIndex: Map<string, SweObj>,
   suggestions: SearchSuggestion[],
-  clickTargets: SearchSuggestion[]
+  clickTargets: SearchSuggestion[],
+  onGuideStars?: (stars: Waypoint[]) => void
 ) {
   if (!engine.createLayer || !engine.createObj) return 0;
 
@@ -517,6 +520,7 @@ export async function loadBrightStarCatalog(
   }
 
   const catalog = (await response.json()) as BrightStarCatalog;
+  onGuideStars?.(guideStars(catalog.stars));
   indexBrightStarSupplements(catalog.stars);
 
   const layer = engine.createLayer({

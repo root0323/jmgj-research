@@ -17,10 +17,11 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
  const browser=await chromium.launch({executablePath:process.env.CHROME_BIN,args:['--enable-unsafe-swiftshader']});
- const page=await browser.newPage({viewport:{width:1200,height:820}});
+ const page=await browser.newPage({viewport:{width:1200,height:820},timezoneId:'Asia/Seoul'});
  await page.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
  page.on('pageerror',err=>log('pageerror',err.message.slice(0,170)));
  const js=s=>page.evaluate(s);
+ await page.clock.setFixedTime(new Date("2027-01-01T14:30:00Z"));
  await page.goto(origin+'/');
  for(let i=0;i<75;i++){if(await js("!!document.querySelector('[aria-label=\"관측 패널 열기\"]')"))break;await delay(220)}
  await js("document.querySelector('[aria-label=\"관측 패널 열기\"]')?.click()");
@@ -43,6 +44,49 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   if(q==='IC 1064'&&q!==value)failures++;
   if(i===2||i===6||i===19){await delay(1000);log(await js("document.body.innerText.slice(-520)"));fs.writeFileSync('selected-'+i+'.png',await page.screenshot())}
  }
+ const panel=page.locator('[aria-label="호핑 안내"]');
+ const route=page.locator('svg[aria-label="호핑 경로"]');
+ const click=async label=>page.locator('button[aria-label="'+label+'"]').first().click({timeout:6000});
+ const openHops=async()=>{
+  await click("별자리선");
+  await page.getByLabel('호핑',{exact:true}).check({timeout:6000});
+  await panel.waitFor({timeout:4000});
+  await delay(900);
+  log("Hop guide",await panel.innerText());
+  if(await panel.getByText("지면 끄기").count())await panel.getByText("지면 끄기").click();
+ };
+ const search=async q=>{
+  await click("관측 패널 열기");
+  await page.locator('[aria-label="천체 검색"]').fill(q);
+  await delay(450);
+  await page.locator('#sky-suggestion-0').click({timeout:5000});
+  await delay(1500);
+ };
+ await openHops();
+ await route.locator('circle').first().waitFor({timeout:5000});
+ await click('다음 호핑');
+ if(!(await panel.innerText()).includes('단계'))failures++;
+ await panel.getByText('이전',{exact:true}).click();
+ if(!(await panel.innerText()).includes('전체 경로'))failures++;
+ await click('호핑 닫기');
+ await search("장미성운");
+ await openHops();
+ await click('다음 호핑');
+ await delay(1400);
+ const pt=await route.locator('circle').evaluateAll(ns=>ns.map(n=>[n.getBoundingClientRect().x,n.getBoundingClientRect().y]));
+ log("Rosette route",await panel.innerText(),pt);
+ if(pt.length<2||pt.some(([x,y])=>x<0||y<0||x>1200||y>820))failures++;
+ fs.writeFileSync('rosette.png',await page.screenshot());
+ if(process.env.HOP_PREVIEW==='1'){
+  const shot=(await page.screenshot({type:'jpeg',quality:94})).toString('base64');
+  for(let n=0;n<shot.length;n+=1800)log('HOPIMG '+shot.slice(n,n+1800));
+ }
+ await click("호핑 닫기");
+ await search("북극성");
+ await openHops();
+ if(!(await panel.innerText()).includes('호핑법이 없습니다.')||await route.count())failures++;
+ await click("호핑 닫기");
+ if(await panel.count())failures++;
  const issues=await js('window.issues');log({failures,issues});await browser.close();server.close();
  if(failures||issues.length)process.exit(1);
 })().catch(e=>{console.error(e);process.exit(1)});

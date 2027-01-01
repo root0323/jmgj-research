@@ -59,6 +59,8 @@ import { useAutomaticTerrain } from "./useAutomaticTerrain";
 import { readActiveEquipment, saveActiveEquipment, EMPTY_EYEPIECE } from "./equipmentSettings";
 import type { EquipmentSettings } from "./equipmentSettings";
 import { useFieldOfView } from "./useFieldOfView";
+import { StarHopOverlay } from "./StarHopOverlay";
+import type { Waypoint } from "./starHop";
 import { AnnualTrajectoryOverlay } from "./AnnualTrajectoryOverlay";
 import { ConstellationLabelsOverlay } from "./ConstellationLabelsOverlay";
 import { SkyViewerToolbar } from "./SkyViewerToolbar";
@@ -659,11 +661,15 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     } catch { setLocationStorageWarning(true); }
   }, []);
   useEffect(() => { onLocationChange?.(observerLocation); }, [observerLocation, onLocationChange]);
+  const [hopStars, setHopStars] = useState<Waypoint[] | null>(null);
+  const [hopSelection, setHopSelection] = useState({ label: "", serial: 0 });
+  const hopFovRef = useRef<number | null>(null);
   const [toggles, setToggles] = useState<DisplayToggles>({
     horizontalCoordinates: false,
     equatorialCoordinates: false,
     constellationLines: false,
     annualTrajectory: false,
+    starHop: false,
     equator: false,
     ecliptic: false,
     atmosphere: false,
@@ -811,13 +817,15 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
           engine,
           catalogSearch,
           searchSuggestionsRef.current,
-          clickTargetsRef.current
+          clickTargetsRef.current,
+          stars => { if (!disposed) setHopStars(stars); }
         );
         addFeaturedEngineClickTargets(engine, clickTargetsRef.current);
         if (disposed) return;
       } catch (error) {
         console.error(error);
         if (!disposed) {
+          setHopStars([]);
           setStatus("error");
         }
       }
@@ -905,6 +913,9 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     setMilkyWayOutlineVisible(false);
     const nextTarget = { label, obj: target, vector };
     selectedTargetRef.current = nextTarget;
+    setHopSelection(previous => ({label, serial: previous.serial + 1}));
+    if (toggles.starHop) setIsControlPanelOpen(false);
+    hopFovRef.current = null;
     setIsObjectInfoOpen(true);
     if (target.v) setEngineSelection(engine, target);
     else clearEngineSelection(engine);
@@ -948,6 +959,9 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
 
     setMilkyWayOutlineVisible(false);
     selectedTargetRef.current = { label, obj: target, vector };
+    setHopSelection(previous => ({label, serial: previous.serial + 1}));
+    if (toggles.starHop) setIsControlPanelOpen(false);
+    hopFovRef.current = null;
     setIsObjectInfoOpen(true);
     setEngineSelection(engine, target);
     cancelTargetTracking();
@@ -973,6 +987,8 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     const engine = engineRef.current;
     setMilkyWayOutlineVisible(false);
     selectedTargetRef.current = null;
+    hopFovRef.current = null;
+    setHopSelection(previous => ({ label: "", serial: previous.serial+1 }));
     applySelectedInfo(null);
     cancelTargetTracking();
     setSuggestions([]);
@@ -1421,6 +1437,16 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
     const nextValue = enabled ?? !toggles[name];
     setToggles((current) => ({ ...current, [name]: nextValue }));
 
+    if (name === "starHop") {
+      const selected = selectedTargetRef.current;
+      if (nextValue && selected) setIsControlPanelOpen(false);
+      if (!nextValue && selected && hopFovRef.current !== null) {
+        centerTarget(engine, selected.obj, selected.vector, 0.45);
+        engine.zoomTo?.(hopFovRef.current, 0.45);
+        hopFovRef.current = null;
+      }
+      return;
+    }
     if (name === "annualTrajectory") return;
     trySetAllValues(engine, TOGGLE_PATHS[name], nextValue);
     if (name === "constellationLines") {
@@ -1536,6 +1562,24 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
         onWheel={handleCanvasWheel}
         onClick={handleCanvasClick}
       />
+      {toggles.starHop && !fieldOfView.preview && (
+        <StarHopOverlay key={hopSelection.serial} engineRef={engineRef} stars={hopStars}
+          selectedName={hopSelection.label || selectedInfo?.name}
+          target={namedDeepSky(hopSelection.label) ?? (selectedInfo ?
+            (namedDeepSky(selectedInfo.name) ?? selectedInfo.aliases.map(namedDeepSky).find(Boolean)) : undefined)}
+          showGround={toggles.ground}
+          onClose={() => void handleToggle("starHop", false)}
+          onHideGround={() => void handleToggle("ground", false)}
+          onAim={(vector, fov) => {
+            const engine = engineRef.current, selected = selectedTargetRef.current;
+            if (!engine || !selected) return;
+            hopFovRef.current ??= getCoreNumber(engine, "fov", DEEP_SKY_IMAGE_FOV);
+            cancelTargetTracking();
+            releaseCompassForManualView();
+            centerTarget(engine, selected.obj, vector, 0.45);
+            engine.zoomTo?.(fov, 0.45);
+          }} />
+      )}
       <AnnualTrajectoryOverlay engineRef={engineRef} targetRef={selectedTargetRef} timeRef={simulatedTimeRef}
         enabled={status === "ready" && toggles.annualTrajectory} showGround={toggles.ground} />
       <ConstellationLabelsOverlay engineRef={engineRef}
@@ -1628,7 +1672,7 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
         onToggle={handleToggle}
       />
 
-      {!fieldOfView.preview && <CalculationInfoPanel
+      {!toggles.starHop && !fieldOfView.preview && <CalculationInfoPanel
         fields={selectedInfo ? [
           ...selectedInfo.calculationFields.map(([label, value]): [string,string] => {
             if (label !== "사용된 하늘 밝기") return [label,value];
@@ -1645,7 +1689,7 @@ export default function SkyViewer({ mobile = false, onEngineReady, onLocationCha
         onRetry={activeSky?.retry ? () => { setReading(null); retrySky(n => n+1); } : undefined}
         isSkyBrightnessLoading={isSkyBrightnessLoading}
       />}
-      {!fieldOfView.preview && <ObjectInfoPanel info={isObjectInfoOpen && selectedInfo ? {
+      {!toggles.starHop && !fieldOfView.preview && <ObjectInfoPanel info={isObjectInfoOpen && selectedInfo ? {
         ...selectedInfo,
         calculationFields: skyBrightness === null
           ? selectedInfo.calculationFields.filter(([key]) => !["관측 난이도","난이도 설명","사용된 하늘 밝기"].includes(key))

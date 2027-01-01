@@ -472,6 +472,9 @@ export function SkyViewerControls({
           disabled={status !== "ready"} title="선택한 천체의 매일 같은 시각, 1년간 위치">
           별궤적 {toggles.annualTrajectory ? "켜짐" : "꺼짐"}
         </button>
+        <button type="button" className={toggles.starHop ? styles.active : ""}
+          onClick={() => onToggle("starHop")} aria-pressed={toggles.starHop}
+          disabled={status !== "ready"}>호핑 {toggles.starHop ? "켜짐" : "꺼짐"}</button>
         <button
           type="button"
           className={toggles.atmosphere ? styles.active : ""}

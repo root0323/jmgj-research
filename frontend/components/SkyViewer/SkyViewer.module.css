@@ -1437,3 +1437,47 @@
 .fieldOfViewInfo strong { display: block; font-weight: 500; }
 .fieldOfViewInfo span { color: #94a3b8; }
 .fieldOfViewInfo button { width: 22px !important; height: 22px !important; margin-left: 6px; font-size: 18px; }
+
+.starHopPanel {
+  position: absolute;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  box-sizing: border-box;
+  width: min(410px, calc(100% - 108px));
+  max-height: 43%;
+  overflow: auto;
+  padding: 8px 12px 10px;
+  background: rgba(8, 16, 30, .94);
+  border: 1px solid #405575;
+  border-radius: 12px;
+  color: #f6f7fb;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  box-shadow: 0 4px 16px #0006;
+}
+.starHopPanel header, .starHopPanel nav, .starHopPanel aside {
+  display: flex; align-items: center; gap: 6px;
+}
+.starHopPanel header { justify-content: space-between; color: #9cdfff; }
+.starHopPanel nav { margin-top: 8px; }
+.starHopPanel aside { margin-top: 5px; color: #ffcf89; justify-content: space-between; }
+.starHopPanel button {
+  background: #1c2c44; color: inherit; border: 1px solid #415673;
+  cursor: pointer; font: inherit; border-radius: 7px; padding: 5px 9px;
+  min-height: 34px; white-space: nowrap;
+}
+.starHopPanel nav button { flex: 1; }
+.starHopPanel nav button:last-child { background: #24597d; border-color: #4880a9; color: #fff; }
+.starHopPanel button:disabled { cursor: default; opacity: .42; }
+.starHopPanel header button { border: 0; background: transparent; font-size: 22px; line-height: 1; }
+.starHopPanel strong { font-size: 15px; }
+.starHopPanel small { font-size: 13px; display: block; color: #c1d1e6; }
+@media (max-width: 540px) {
+  .starHopPanel { left: 58px; width: calc(100% - 70px); transform: none; padding: 6px 9px 9px; }
+  .starHopPanel button { padding: 4px 7px; }
+}

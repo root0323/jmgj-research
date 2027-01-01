@@ -11,6 +11,7 @@ export type DisplayToggleName =
   | "equatorialCoordinates"
   | "constellationLines"
   | "annualTrajectory"
+  | "starHop"
   | "equator"
   | "ecliptic"
   | "atmosphere"
@@ -69,6 +70,7 @@ const COORDINATE_OPTIONS: { name: DisplayToggleName; label: string }[] = [
 const LINE_OPTIONS: { name: DisplayToggleName; label: string }[] = [
   { name: "constellationLines", label: "별자리선" },
   { name: "annualTrajectory", label: "별궤적" },
+  { name: "starHop", label: "호핑" },
   { name: "equator", label: "적도" },
   { name: "ecliptic", label: "황도" },
 ];
@@ -146,12 +148,12 @@ function DisplayOptionsMenu({
       {isOpen && (
         <section id={menuId} className={styles.toolbarLineMenu} aria-label={label}>
           {options.map((option) => (
-            <label key={option.name} title={option.name === "annualTrajectory" ? "선택한 천체의 위치를 매일 같은 시각 기준으로 1년간 점선으로 표시합니다." : undefined}>
+            <label key={option.name} title={option.name === "starHop" ? "밝은 별에서 선택한 딥스카이 천체까지 경로를 안내합니다." : option.name === "annualTrajectory" ? "선택한 천체의 위치를 매일 같은 시각 기준으로 1년간 점선으로 표시합니다." : undefined}>
               <input
                 type="checkbox"
                 checked={toggles[option.name]}
                 disabled={!isEngineReady}
-                onChange={(event) => onToggle(option.name, event.target.checked)}
+                onChange={(event) => { onToggle(option.name, event.target.checked); if (option.name === "starHop") onClose(); }}
               />
               <span>{option.label}</span>
             </label>
